@@ -3,6 +3,8 @@ Binaries/
 DerivedDataCache/
 Intermediate/
 Saved/
+ContentSource/
+Idea/
 
 # IDE
 .vs/

@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Szymon Jurkowski. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "CarryComponent.generated.h"
+
+class AActor;
+
+UCLASS(ClassGroup=(Interaction), meta=(BlueprintSpawnableComponent))
+class LIBRARYSIMULATOR_API UCarryComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UCarryComponent();
+
+	AActor* GetHeldItem() const;
+
+	bool TrySetHeldItem(AActor* NewItem);
+	void ClearHeldItem(AActor* Item);
+
+	virtual void GetLifetimeReplicatedProps(
+		TArray<FLifetimeProperty>& OutLifetimeProps
+	) const override;
+
+protected:
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Carry")
+	TObjectPtr<AActor> HeldItem = nullptr;
+};

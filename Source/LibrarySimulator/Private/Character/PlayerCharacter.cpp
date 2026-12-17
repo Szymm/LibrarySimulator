@@ -1,5 +1,4 @@
-﻿
-// Copyright (c) 2026 Szymon Jurkowski. All Rights Reserved.
+﻿// Copyright (c) 2026 Szymon Jurkowski. All Rights Reserved.
 
 #include "Character/PlayerCharacter.h"
 
@@ -12,20 +11,47 @@
 #include "Character/CharacterMovementDataAsset.h"
 #include "Input/PlayerInputDataAsset.h"
 #include "InputMappingContext.h"
+#include "Interaction/CarryComponent.h"
+#include "Interaction/InteractableBase.h"
+#include "Interaction/InteractionComponent.h"
 
 APlayerCharacter::APlayerCharacter()
 {
+    PrimaryActorTick.bCanEverTick = true;
+
+    InteractionComponent =
+        CreateDefaultSubobject<UInteractionComponent>(
+            TEXT("InteractionComponent")
+        );
+
     FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(
         TEXT("FirstPersonCamera")
     );
+    
+    CarryComponent = CreateDefaultSubobject<UCarryComponent>(TEXT("CarryComponent"));
 
     FirstPersonCamera->SetupAttachment(GetRootComponent());
     FirstPersonCamera->SetRelativeLocation(FVector(0.0f, 0.0f, 64.0f));
     FirstPersonCamera->bUsePawnControlRotation = true;
+    
+    HoldPoint = CreateDefaultSubobject<USceneComponent>(TEXT("HoldPoint"));
+    HoldPoint->SetupAttachment(FirstPersonCamera);
+    HoldPoint->SetRelativeLocation(FVector(60.0f, 15.0f, -20.0f));
 
     bUseControllerRotationPitch = false;
     bUseControllerRotationYaw = true;
     bUseControllerRotationRoll = false;
+}
+
+void APlayerCharacter::BeginPlay()
+{
+    ABaseCharacter::BeginPlay();
+}
+
+void APlayerCharacter::Tick(float DeltaSeconds)
+{
+    ABaseCharacter::Tick(DeltaSeconds);
+    UpdateInteractionTrace();
 }
 
 void APlayerCharacter::PawnClientRestart()
@@ -54,8 +80,7 @@ void APlayerCharacter::PostInitializeComponents()
 }
 
 void APlayerCharacter::SetupPlayerInputComponent(
-    UInputComponent* PlayerInputComponent
-)
+    UInputComponent* PlayerInputComponent)
 {
     Super::SetupPlayerInputComponent(PlayerInputComponent);
 
@@ -104,8 +129,7 @@ void APlayerCharacter::SetupPlayerInputComponent(
 
 void APlayerCharacter::AddInputMappingContext(
     UInputMappingContext* MappingContext,
-    int32 Priority
-)
+    int32 Priority)
 {
     if (!MappingContext)
     {
@@ -138,11 +162,25 @@ void APlayerCharacter::AddInputMappingContext(
     InputSubsystem->AddMappingContext(MappingContext, Priority);
 }
 
+UCarryComponent* APlayerCharacter::GetCarryComponent() const
+{
+    return CarryComponent;
+}
+
+UInteractionComponent* APlayerCharacter::GetInteractionComponent() const
+{
+    return InteractionComponent;
+}
+
+USceneComponent* APlayerCharacter::GetHoldPoint() const
+{
+    return HoldPoint;
+}
+
 void APlayerCharacter::HandleInputAction(
     const FInputActionValue& Value,
     EPlayerInputAction Action,
-    ETriggerEvent TriggerEvent
-)
+    ETriggerEvent TriggerEvent)
 {
     switch (Action)
     {
@@ -188,19 +226,78 @@ void APlayerCharacter::HandleInputAction(
             SetSprinting(true);
         }
         else if (
-            TriggerEvent == ETriggerEvent::Completed ||
-            TriggerEvent == ETriggerEvent::Canceled
-        )
+            TriggerEvent == ETriggerEvent::Completed
+            || TriggerEvent == ETriggerEvent::Canceled)
         {
             SetSprinting(false);
         }
         break;
 
+    case EPlayerInputAction::Interact:
+        if (TriggerEvent == ETriggerEvent::Started
+            && InteractionComponent
+            && InteractionComponent->HasCurrentOption())
+        {
+            InteractionComponent->RequestCurrentInteraction();
+        }
+        break;
+    
+    case EPlayerInputAction::Drop:
+        if (TriggerEvent == ETriggerEvent::Started
+            && CarryComponent
+            && InteractionComponent)
+        {
+            AActor* HeldItem = CarryComponent->GetHeldItem();
+            if (AInteractableBase* Provider = Cast<AInteractableBase>(HeldItem))
+            {
+                FInteractionOption DropOption;
+                DropOption.InteractionType = ELibraryInteractionType::Drop;
+                DropOption.Subject = HeldItem;
+                DropOption.bAvailable = true;
+
+                InteractionComponent->RequestObjectInteraction(
+                    Provider,
+                    DropOption
+                );
+            }
+        }
+        break;
+
+    case EPlayerInputAction::None:
     default:
         break;
     }
 
     OnPlayerInputAction.Broadcast(Action, TriggerEvent, Value);
+}
+
+void APlayerCharacter::UpdateInteractionTrace()
+{
+    if (!IsLocallyControlled()
+        || !FirstPersonCamera
+        || !InteractionComponent)
+    {
+        return;
+    }
+
+    const FVector Start = FirstPersonCamera->GetComponentLocation();
+    const FVector End =
+        Start + FirstPersonCamera->GetForwardVector() * FocusTraceDistance;
+
+    FHitResult Hit;
+    FCollisionQueryParams QueryParams;
+    QueryParams.AddIgnoredActor(this);
+
+    GetWorld()->LineTraceSingleByChannel(
+        Hit,
+        Start,
+        End,
+        ECC_GameTraceChannel1, // InteractionTrace
+        QueryParams
+    );
+
+    AInteractableBase* Target = Cast<AInteractableBase>(Hit.GetActor());
+    InteractionComponent->SetLookedAtTarget(Target);
 }
 
 void APlayerCharacter::SetSprinting(bool bNewSprinting)

@@ -6,6 +6,13 @@
 #include "GameFramework/PlayerState.h"
 #include "LibPlayerState.generated.h"
 
+UENUM(BlueprintType)
+enum class ELibraryPlayerRole : uint8
+{
+    LibraryWorker,
+    Visitor
+};
+
 UCLASS()
 class LIBRARYSIMULATOR_API ALibPlayerState : public APlayerState
 {
@@ -13,4 +20,5 @@ class LIBRARYSIMULATOR_API ALibPlayerState : public APlayerState
 
 public:
 	ALibPlayerState();
+	
 };

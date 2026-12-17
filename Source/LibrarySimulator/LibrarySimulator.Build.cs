@@ -17,7 +17,10 @@ public class LibrarySimulator : ModuleRules
 			"EnhancedInput",
 			"GameplayAbilities",
 			"GameplayTags",
-			"GameplayTasks"
+			"GameplayTasks",
+			"DeveloperSettings",
+			"GameplayTags",
+			"SlateCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

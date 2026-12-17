@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Szymon Jurkowski. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "LibInventoryItemInstance.generated.h"
+
+class ULibInventoryItemDefinition;
+
+UCLASS(BlueprintType, Blueprintable)
+class LIBRARYSIMULATOR_API ULibInventoryItemInstance : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	void Initialize(ULibInventoryItemDefinition* InDefinition);
+
+	UFUNCTION(BlueprintPure, Category = "Inventory")
+	ULibInventoryItemDefinition* GetDefinition() const
+	{
+		return Definition;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Inventory")
+	FGuid GetInstanceId() const
+	{
+		return InstanceId;
+	}
+
+protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+	TObjectPtr<ULibInventoryItemDefinition> Definition = nullptr;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+	FGuid InstanceId;
+};

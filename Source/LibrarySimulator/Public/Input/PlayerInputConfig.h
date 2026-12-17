@@ -13,7 +13,9 @@ enum class EPlayerInputAction : uint8
 	None = 0,
 	Move,
 	Look,
-	Sprint
+	Sprint,
+	Interact,
+	Drop
 };
 
 USTRUCT(BlueprintType)

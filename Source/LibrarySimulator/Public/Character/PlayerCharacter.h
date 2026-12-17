@@ -10,9 +10,11 @@
 #include "Input/PlayerInputConfig.h"
 #include "PlayerCharacter.generated.h"
 
+class UCarryComponent;
 class UCameraComponent;
 class UInputMappingContext;
 class UPlayerInputDataAsset;
+class UInteractionComponent;
 
 DECLARE_MULTICAST_DELEGATE_ThreeParams(
 	FOnPlayerInputAction,
@@ -28,6 +30,9 @@ class LIBRARYSIMULATOR_API APlayerCharacter : public ABaseCharacter
 
 public:
 	APlayerCharacter();
+	
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 	virtual void PawnClientRestart() override;
 	virtual void PostInitializeComponents() override;
@@ -40,15 +45,34 @@ public:
 		UInputMappingContext* MappingContext,
 		int32 Priority
 	);
+	
+	UCarryComponent* GetCarryComponent() const;
+	
+	UInteractionComponent* GetInteractionComponent() const;
 
 	FOnPlayerInputAction OnPlayerInputAction;
+	
+	USceneComponent* GetHoldPoint() const;
 
 protected:
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
-	TObjectPtr<UPlayerInputDataAsset> InputData;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Carry")
+	TObjectPtr<UCarryComponent> CarryComponent;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
+	TObjectPtr<USceneComponent> HoldPoint;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
+	TObjectPtr<UInteractionComponent> InteractionComponent;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UPlayerInputDataAsset> InputData;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction",
+		meta = (ClampMin = "0.0"))
+	float FocusTraceDistance = 500.0f;
 
 private:
 	void HandleInputAction(
@@ -56,6 +80,8 @@ private:
 		EPlayerInputAction Action,
 		ETriggerEvent TriggerEvent
 	);
+	
+	void UpdateInteractionTrace();
 
 	void SetSprinting(bool bNewSprinting);
 	void ApplySprintMovementSpeed() const;

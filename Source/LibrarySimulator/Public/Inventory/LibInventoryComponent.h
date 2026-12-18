@@ -38,6 +38,30 @@ public:
         ULibInventoryItemInstance*& OutRemovedItem,
         FText& OutFailureReason
     );
+
+    bool TryDropItemToWorld(
+        EInventorySlot Slot,
+        int32 CellIndex,
+        FText& OutFailureReason
+    );
+
+    bool TryHoldItemInHands(
+        EInventorySlot Slot,
+        int32 CellIndex,
+        FText& OutFailureReason
+    );
+
+    bool CanStoreHeldItemInCell(
+        EInventorySlot Slot,
+        int32 CellIndex,
+        FText& OutFailureReason
+    ) const;
+
+    bool TryStoreHeldItemInCell(
+        EInventorySlot Slot,
+        int32 CellIndex,
+        FText& OutFailureReason
+    );
     
     UFUNCTION(BlueprintCallable, Category = "Inventory")
     bool TryMoveItem(
@@ -47,6 +71,14 @@ public:
         int32 ToCellIndex,
         FText& OutFailureReason
     );
+
+    bool CanMoveItemToCell(
+        EInventorySlot FromSlot,
+        int32 FromCellIndex,
+        EInventorySlot ToSlot,
+        int32 ToCellIndex,
+        FText& OutFailureReason
+    ) const;
 
     UFUNCTION(BlueprintPure, Category = "Inventory")
     ULibInventoryContainer* GetContainer() const { return Container; }

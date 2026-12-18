@@ -5,7 +5,98 @@
 #include "Inventory/LibInventoryDefaultsDataAsset.h"
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
+#include "Character/PlayerCharacter.h"
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
+#include "Interaction/CarryComponent.h"
+#include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
+
+namespace
+{
+	ULibInventoryItemInstance* FindInventoryItem(
+		const ULibInventoryContainer* InContainer,
+		EInventorySlot Slot,
+		int32 CellIndex)
+	{
+		if (!IsValid(InContainer))
+		{
+			return nullptr;
+		}
+
+		for (const FLibInventorySlot& SlotData : InContainer->GetSlots())
+		{
+			if (SlotData.Setup.Slot == Slot
+				&& SlotData.Cells.IsValidIndex(CellIndex))
+			{
+				return SlotData.Cells[CellIndex];
+			}
+		}
+
+		return nullptr;
+	}
+
+	APickableItemBase* SpawnPickableFromInventoryItem(
+		APlayerCharacter* Character,
+		ULibInventoryItemInstance* Item,
+		FText& OutFailureReason)
+	{
+		if (!IsValid(Character)
+			|| !IsValid(Character->GetHoldPoint())
+			|| !IsValid(Item)
+			|| !IsValid(Item->GetDefinition()))
+		{
+			OutFailureReason = FText::FromString(
+				TEXT("Player, hold point, item, or item definition is invalid."));
+			return nullptr;
+		}
+
+		ULibInventoryItemDefinition* Definition = Item->GetDefinition();
+		UClass* WorldActorClass = Definition->WorldActorClass.Get();
+		if (!IsValid(WorldActorClass)
+			|| !WorldActorClass->IsChildOf(APickableItemBase::StaticClass()))
+		{
+			OutFailureReason = FText::FromString(
+				TEXT("The item's World Actor Class must derive from APickableItemBase."));
+			return nullptr;
+		}
+
+		UWorld* World = Character->GetWorld();
+		if (!IsValid(World))
+		{
+			OutFailureReason = FText::FromString(
+				TEXT("The player has no valid world to spawn the item into."));
+			return nullptr;
+		}
+
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.Owner = Character;
+		SpawnParameters.Instigator = Character;
+		SpawnParameters.SpawnCollisionHandlingOverride =
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		APickableItemBase* SpawnedPickable = World->SpawnActor<APickableItemBase>(
+			WorldActorClass,
+			Character->GetHoldPoint()->GetComponentTransform(),
+			SpawnParameters
+		);
+
+		if (!IsValid(SpawnedPickable)
+			|| !SpawnedPickable->InitializeFromInventoryItem(Item))
+		{
+			if (IsValid(SpawnedPickable))
+			{
+				SpawnedPickable->Destroy();
+			}
+
+			OutFailureReason = FText::FromString(
+				TEXT("Could not spawn or initialize the item's pickup actor."));
+			return nullptr;
+		}
+
+		return SpawnedPickable;
+	}
+}
 
 ULibInventoryComponent::ULibInventoryComponent()
 {
@@ -280,6 +371,340 @@ bool ULibInventoryComponent::TryRemoveItem(
     return true;
 }
 
+bool ULibInventoryComponent::TryDropItemToWorld(
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason)
+{
+	OutFailureReason = FText::GetEmpty();
+	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
+
+	if (!Character || !Character->HasAuthority() || !IsValid(Container))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("Drop requires an authoritative player with an initialized inventory."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot drop slot %s cell %d: player authority or inventory is invalid."),
+			*GetNameSafe(GetOwner()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	ULibInventoryItemInstance* Item = FindInventoryItem(Container, Slot, CellIndex);
+	if (!IsValid(Item))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("The selected inventory cell is empty or invalid."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot drop slot %s cell %d: selected cell is empty or invalid."),
+			*GetNameSafe(Character),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	APickableItemBase* SpawnedPickable = SpawnPickableFromInventoryItem(
+		Character,
+		Item,
+		OutFailureReason);
+	if (!IsValid(SpawnedPickable))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s could not drop item %s from %s cell %d. Reason: %s"),
+			*GetNameSafe(Character),
+			*GetNameSafe(Item->GetDefinition()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*OutFailureReason.ToString());
+		return false;
+	}
+
+	ULibInventoryItemInstance* RemovedItem = nullptr;
+	if (!TryRemoveItem(Slot, CellIndex, RemovedItem, OutFailureReason))
+	{
+		SpawnedPickable->Destroy();
+		return false;
+	}
+
+	if (!SpawnedPickable->DropToWorld(Character->GetVelocity()))
+	{
+		int32 RestoredCellIndex = INDEX_NONE;
+		FText RestoreFailureReason;
+		const bool bRestored = Container->TryAddItem(
+			RemovedItem,
+			Slot,
+			RestoredCellIndex,
+			RestoreFailureReason);
+		SpawnedPickable->Destroy();
+
+		if (bRestored)
+		{
+			OutFailureReason = FText::FromString(
+				TEXT("The pickup actor could not start drop physics; the item was restored."));
+		}
+		else
+		{
+			OutFailureReason = FText::FromString(FString::Printf(
+				TEXT("The pickup actor could not start drop physics, and restoring the item failed: %s"),
+				*RestoreFailureReason.ToString()));
+		}
+
+		UE_LOG(LogLibraryInventory, Error,
+			TEXT("%s failed to drop item %s from %s cell %d. %s"),
+			*GetNameSafe(Character),
+			*GetNameSafe(RemovedItem),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*OutFailureReason.ToString());
+		return false;
+	}
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("%s dropped inventory item %s, variant '%s', from %s cell %d into the world."),
+		*GetNameSafe(Character),
+		*GetNameSafe(Item->GetDefinition()),
+		*Item->GetVariantId().ToString(),
+		*UEnum::GetValueAsString(Slot),
+		CellIndex);
+	return true;
+}
+
+bool ULibInventoryComponent::TryHoldItemInHands(
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason)
+{
+	OutFailureReason = FText::GetEmpty();
+	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
+	UCarryComponent* CarryComponent =
+		IsValid(Character) ? Character->GetCarryComponent() : nullptr;
+
+	if (!Character
+		|| !Character->HasAuthority()
+		|| !IsValid(Container)
+		|| !IsValid(CarryComponent)
+		|| !IsValid(Character->GetHoldPoint()))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("Hold requires an authoritative player, initialized inventory, carry component, and hold point."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot hold slot %s cell %d: player or required component is invalid."),
+			*GetNameSafe(GetOwner()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	ULibInventoryItemInstance* Item = FindInventoryItem(Container, Slot, CellIndex);
+	if (!IsValid(Item))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("The selected inventory cell is empty or invalid."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot hold slot %s cell %d: selected cell is empty or invalid."),
+			*GetNameSafe(Character),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	APickableItemBase* SpawnedPickable = SpawnPickableFromInventoryItem(
+		Character,
+		Item,
+		OutFailureReason);
+	if (!IsValid(SpawnedPickable))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s could not hold item %s from %s cell %d. Reason: %s"),
+			*GetNameSafe(Character),
+			*GetNameSafe(Item->GetDefinition()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*OutFailureReason.ToString());
+		return false;
+	}
+
+	if (AActor* CurrentlyHeldActor = CarryComponent->GetHeldItem())
+	{
+		APickableItemBase* CurrentlyHeldPickable =
+			Cast<APickableItemBase>(CurrentlyHeldActor);
+		if (!IsValid(CurrentlyHeldPickable)
+			|| !CurrentlyHeldPickable->DropFromHands())
+		{
+			SpawnedPickable->Destroy();
+			OutFailureReason = FText::FromString(
+				TEXT("The currently held item could not be dropped."));
+			UE_LOG(LogLibraryInventory, Warning,
+				TEXT("%s cannot hold item %s: currently held actor %s could not be dropped."),
+				*GetNameSafe(Character),
+				*GetNameSafe(Item->GetDefinition()),
+				*GetNameSafe(CurrentlyHeldActor));
+			return false;
+		}
+	}
+
+	if (!SpawnedPickable->BeginCarry(Character->GetHoldPoint()))
+	{
+		SpawnedPickable->Destroy();
+		OutFailureReason = FText::FromString(
+			TEXT("The spawned pickup could not be attached to the player's hold point."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s could not begin carrying item %s from %s cell %d."),
+			*GetNameSafe(Character),
+			*GetNameSafe(Item->GetDefinition()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	ULibInventoryItemInstance* RemovedItem = nullptr;
+	if (!TryRemoveItem(Slot, CellIndex, RemovedItem, OutFailureReason))
+	{
+		SpawnedPickable->DropFromHands();
+		SpawnedPickable->Destroy();
+		return false;
+	}
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("%s moved inventory item %s, variant '%s', from %s cell %d into hands."),
+		*GetNameSafe(Character),
+		*GetNameSafe(Item->GetDefinition()),
+		*Item->GetVariantId().ToString(),
+		*UEnum::GetValueAsString(Slot),
+		CellIndex);
+	return true;
+}
+
+bool ULibInventoryComponent::CanStoreHeldItemInCell(
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason) const
+{
+	const APlayerCharacter* Character =
+		Cast<APlayerCharacter>(GetOwner());
+	const UCarryComponent* CarryComponent =
+		IsValid(Character) ? Character->GetCarryComponent() : nullptr;
+	const APickableItemBase* HeldPickable = IsValid(CarryComponent)
+		? Cast<APickableItemBase>(CarryComponent->GetHeldItem())
+		: nullptr;
+
+	if (!IsValid(Character)
+		|| !IsValid(Container)
+		|| !IsValid(HeldPickable)
+		|| !IsValid(HeldPickable->GetInventoryItemDefinition()))
+	{
+		OutFailureReason = FText::FromString(TEXT("No storable item is being held."));
+		return false;
+	}
+
+	return Container->CanStoreDefinitionInCell(
+		HeldPickable->GetInventoryItemDefinition(),
+		Slot,
+		CellIndex,
+		OutFailureReason);
+}
+
+bool ULibInventoryComponent::TryStoreHeldItemInCell(
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason)
+{
+	OutFailureReason = FText::GetEmpty();
+	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
+	UCarryComponent* CarryComponent =
+		IsValid(Character) ? Character->GetCarryComponent() : nullptr;
+	APickableItemBase* HeldPickable = IsValid(CarryComponent)
+		? Cast<APickableItemBase>(CarryComponent->GetHeldItem())
+		: nullptr;
+
+	if (!Character || !Character->HasAuthority() || !IsValid(Container)
+		|| !IsValid(HeldPickable)
+		|| !IsValid(HeldPickable->GetInventoryItemDefinition()))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("An authoritative player must be carrying a valid storable pickup."));
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot store held item in slot %s cell %d: player, inventory, held pickup, or definition is invalid."),
+			*GetNameSafe(GetOwner()),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex);
+		return false;
+	}
+
+	if (!CanStoreHeldItemInCell(Slot, CellIndex, OutFailureReason))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot store held item %s in slot %s cell %d. Reason: %s"),
+			*GetNameSafe(Character),
+			*GetNameSafe(HeldPickable),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*OutFailureReason.ToString());
+		return false;
+	}
+
+	ULibInventoryItemInstance* NewItem =
+		NewObject<ULibInventoryItemInstance>(Container);
+	if (!IsValid(NewItem))
+	{
+		OutFailureReason = FText::FromString(
+			TEXT("Could not create an inventory item instance."));
+		return false;
+	}
+
+	NewItem->Initialize(
+		HeldPickable->GetInventoryItemDefinition(),
+		HeldPickable->GetItemVariantId());
+	const FString DefinitionName = GetNameSafe(
+		HeldPickable->GetInventoryItemDefinition());
+	const FString PickupName = GetNameSafe(HeldPickable);
+	const FString VariantIdString = HeldPickable->GetItemVariantId().ToString();
+
+	if (!Container->TryAddItemToCell(
+		NewItem,
+		Slot,
+		CellIndex,
+		OutFailureReason))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s failed to store held item %s in slot %s cell %d. Reason: %s"),
+			*GetNameSafe(Character),
+			*GetNameSafe(HeldPickable),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*OutFailureReason.ToString());
+		return false;
+	}
+
+	if (!HeldPickable->ConsumeIntoInventory())
+	{
+		ULibInventoryItemInstance* RolledBackItem = nullptr;
+		FText RollbackReason;
+		Container->TryRemoveItem(Slot, CellIndex, RolledBackItem, RollbackReason);
+		OutFailureReason = FText::FromString(
+			TEXT("Could not detach the pickup from the player's hands."));
+		UE_LOG(LogLibraryInventory, Error,
+			TEXT("%s failed to consume held pickup %s after adding it to slot %s cell %d; inventory add rolled back (%s)."),
+			*GetNameSafe(Character),
+			*GetNameSafe(HeldPickable),
+			*UEnum::GetValueAsString(Slot),
+			CellIndex,
+			*RollbackReason.ToString());
+		return false;
+	}
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("%s stored held pickup %s as item %s, variant '%s', in slot %s cell %d."),
+		*GetNameSafe(Character),
+		*PickupName,
+		*DefinitionName,
+		*VariantIdString,
+		*UEnum::GetValueAsString(Slot),
+		CellIndex);
+	return true;
+}
+
 bool ULibInventoryComponent::TryMoveItem(
     EInventorySlot FromSlot,
     int32 FromCellIndex,
@@ -371,4 +796,24 @@ bool ULibInventoryComponent::TryMoveItem(
     );
 
     return true;
+}
+
+bool ULibInventoryComponent::CanMoveItemToCell(
+	EInventorySlot FromSlot,
+	int32 FromCellIndex,
+	EInventorySlot ToSlot,
+	int32 ToCellIndex,
+	FText& OutFailureReason) const
+{
+	if (!IsValid(Container))
+	{
+		OutFailureReason = FText::FromString(TEXT("Inventory is not initialized."));
+		return false;
+	}
+	return Container->CanMoveItemToCell(
+		FromSlot,
+		FromCellIndex,
+		ToSlot,
+		ToCellIndex,
+		OutFailureReason);
 }

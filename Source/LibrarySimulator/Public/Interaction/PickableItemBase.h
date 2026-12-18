@@ -7,6 +7,7 @@
 #include "PickableItemBase.generated.h"
 
 class ULibInventoryItemDefinition;
+class ULibInventoryItemInstance;
 /**
  * 
  */
@@ -41,6 +42,20 @@ public:
 	bool BeginCarry(USceneComponent* HoldPoint);
 	void UpdateCarryTransform(const FTransform& DesiredTransform);
     bool DropFromHands();
+	bool DropToWorld(const FVector& InitialVelocity);
+	bool InitializeFromInventoryItem(
+		const ULibInventoryItemInstance* ItemInstance);
+	bool ConsumeIntoInventory();
+
+	ULibInventoryItemDefinition* GetInventoryItemDefinition() const
+	{
+		return InventoryItemDefinition;
+	}
+
+	FName GetItemVariantId() const
+	{
+		return ItemVariantId;
+	}
 	
 protected:
 	/** Offset from CarryTarget, expressed in the target component's local space. */
@@ -57,7 +72,7 @@ protected:
 	TObjectPtr<ULibInventoryItemDefinition> InventoryItemDefinition = nullptr;
 	
 	/** Row name in InventoryItemDefinition's VariantDataTable. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory")
 	FName ItemVariantId = NAME_None;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Pickup|Drop",

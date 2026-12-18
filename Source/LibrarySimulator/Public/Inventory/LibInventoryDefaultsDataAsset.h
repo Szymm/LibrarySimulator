@@ -17,6 +17,10 @@ struct FLibInventoryEntry
     UPROPERTY(EditAnywhere, BlueprintReadOnly)
     TObjectPtr<ULibInventoryItemDefinition> ItemDefinition = nullptr;
 
+    /** Row name in ItemDefinition's VariantDataTable. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly)
+    FName ItemVariantId = NAME_None;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly)
     EInventorySlot Slot = EInventorySlot::None;
 };

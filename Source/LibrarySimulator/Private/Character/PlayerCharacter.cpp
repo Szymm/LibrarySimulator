@@ -15,6 +15,7 @@
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionComponent.h"
 #include "Inventory/LibInventoryComponent.h"
+#include "Inventory/UI/LibInventoryScreenWidget.h"
 #include "Logging/LibraryLogCategories.h"
 
 APlayerCharacter::APlayerCharacter()
@@ -208,6 +209,14 @@ ULibInventoryComponent* APlayerCharacter::GetInventoryComponent() const
     return InventoryComponent;
 }
 
+void APlayerCharacter::CloseInventoryUIAfterHold()
+{
+	if (IsLocallyControlled() && bIsInventoryOpen)
+	{
+		CloseInventoryUI();
+	}
+}
+
 USceneComponent* APlayerCharacter::GetHoldPoint() const
 {
     return HoldPoint;
@@ -218,6 +227,11 @@ void APlayerCharacter::HandleInputAction(
     EPlayerInputAction Action,
     ETriggerEvent TriggerEvent)
 {
+    if (bIsInventoryOpen && Action != EPlayerInputAction::OpenInventory)
+    {
+        return;
+    }
+
     switch (Action)
     {
     case EPlayerInputAction::Move:
@@ -299,12 +313,108 @@ void APlayerCharacter::HandleInputAction(
         }
         break;
 
+    case EPlayerInputAction::OpenInventory:
+        if (TriggerEvent == ETriggerEvent::Started)
+        {
+            ToggleInventoryUI();
+        }
+        break;
+
     case EPlayerInputAction::None:
     default:
         break;
     }
 
     OnPlayerInputAction.Broadcast(Action, TriggerEvent, Value);
+}
+
+void APlayerCharacter::ToggleInventoryUI()
+{
+	if (bIsInventoryOpen)
+	{
+		CloseInventoryUI();
+	}
+	else
+	{
+		OpenInventoryUI();
+	}
+}
+
+void APlayerCharacter::OpenInventoryUI()
+{
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	APlayerController* PlayerController =
+		Cast<APlayerController>(GetController());
+	if (!PlayerController)
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot open inventory UI: PlayerController is invalid."),
+			*GetNameSafe(this));
+		return;
+	}
+
+	if (!InventoryScreenWidgetClass)
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot open inventory UI: InventoryScreenWidgetClass is not assigned."),
+			*GetNameSafe(this));
+		return;
+	}
+
+	if (!IsValid(InventoryScreenWidget))
+	{
+		InventoryScreenWidget = CreateWidget<ULibInventoryScreenWidget>(
+			PlayerController,
+			InventoryScreenWidgetClass
+		);
+	}
+
+	if (!IsValid(InventoryScreenWidget)
+		|| !InventoryScreenWidget->InitializeFromInventory(InventoryComponent))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot open inventory UI: widget creation or inventory initialization failed."),
+			*GetNameSafe(this));
+		return;
+	}
+
+	InventoryScreenWidget->AddToViewport(100);
+	bIsInventoryOpen = true;
+
+	PlayerController->SetShowMouseCursor(true);
+	PlayerController->SetIgnoreMoveInput(true);
+	PlayerController->SetIgnoreLookInput(true);
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetWidgetToFocus(InventoryScreenWidget->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(InputMode);
+}
+
+void APlayerCharacter::CloseInventoryUI()
+{
+	APlayerController* PlayerController =
+		Cast<APlayerController>(GetController());
+
+	if (IsValid(InventoryScreenWidget))
+	{
+		InventoryScreenWidget->RemoveFromParent();
+	}
+
+	bIsInventoryOpen = false;
+
+	if (PlayerController)
+	{
+		PlayerController->SetShowMouseCursor(false);
+		PlayerController->SetIgnoreMoveInput(false);
+		PlayerController->SetIgnoreLookInput(false);
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
 }
 
 void APlayerCharacter::UpdateInteractionTrace()

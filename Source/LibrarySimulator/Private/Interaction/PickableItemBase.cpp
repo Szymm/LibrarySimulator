@@ -8,6 +8,8 @@
 #include "Components/SceneComponent.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractionComponent.h"
+#include "Inventory/LibInventoryItemDefinition.h"
+#include "Inventory/LibInventoryItemInstance.h"
 #include "Logging/LibraryLogCategories.h"
 
 APickableItemBase::APickableItemBase()
@@ -358,6 +360,77 @@ bool APickableItemBase::BeginCarry(USceneComponent* HoldPoint)
 	return true;
 }
 
+bool APickableItemBase::InitializeFromInventoryItem(
+	const ULibInventoryItemInstance* ItemInstance)
+{
+	if (!HasAuthority() || !IsValid(ItemInstance))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot initialize from inventory: authority or item instance is invalid."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	ULibInventoryItemDefinition* Definition = ItemInstance->GetDefinition();
+	if (!IsValid(Definition))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot initialize from inventory item %s: item definition is invalid."),
+			*GetNameSafe(this),
+			*GetNameSafe(ItemInstance));
+		return false;
+	}
+
+	InventoryItemDefinition = Definition;
+	ItemVariantId = ItemInstance->GetVariantId();
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("%s initialized from inventory item %s with variant '%s'."),
+		*GetNameSafe(this),
+		*GetNameSafe(Definition),
+		*ItemVariantId.ToString());
+	return true;
+}
+
+bool APickableItemBase::ConsumeIntoInventory()
+{
+	if (!HasAuthority() || !IsValid(CarryTarget))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot be stored: it is not held by an authoritative player."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	APlayerCharacter* Character = Cast<APlayerCharacter>(CarryTarget->GetOwner());
+	UCarryComponent* CarryComponent =
+		IsValid(Character) ? Character->GetCarryComponent() : nullptr;
+	if (!IsValid(CarryComponent) || CarryComponent->GetHeldItem() != this)
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s cannot be stored: its owning player's carry state does not match."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	CarryComponent->ClearHeldItem(this);
+	CarryTarget = nullptr;
+	SetOwner(nullptr);
+
+	if (UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh))
+	{
+		ObjectPrimitive->SetSimulatePhysics(false);
+		ObjectPrimitive->SetEnableGravity(false);
+		ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("%s was consumed into the inventory."),
+		*GetNameSafe(this));
+	return Destroy();
+}
+
 void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 {
 	if (!HasAuthority())
@@ -422,24 +495,45 @@ bool APickableItemBase::DropFromHands()
 
 	CarryTarget = nullptr;
 	SetOwner(nullptr);
+	return DropToWorld(DropVelocity);
+}
 
+bool APickableItemBase::DropToWorld(const FVector& InitialVelocity)
+{
+	if (!HasAuthority() || IsValid(CarryTarget))
+	{
+		UE_LOG(LogLibraryInteraction, Warning,
+			TEXT("%s cannot drop to world: no authority or actor is still attached to a carry target."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh);
+	if (!IsValid(ObjectPrimitive))
+	{
+		UE_LOG(LogLibraryInteraction, Error,
+			TEXT("%s cannot drop to world: ObjectMesh is not a valid primitive component."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	SetOwner(nullptr);
 	ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	ObjectPrimitive->SetEnableGravity(true);
 	ObjectPrimitive->SetSimulatePhysics(true);
-	ObjectPrimitive->SetPhysicsLinearVelocity(DropVelocity);
+	ObjectPrimitive->SetPhysicsLinearVelocity(InitialVelocity);
 	ObjectPrimitive->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 
 	bDroppedPhysicsActive = true;
 	TimeBelowSettleSpeed = 0.0f;
-	
+
 	UE_LOG(
 		LogLibraryInteraction,
 		Log,
-		TEXT("%s dropped by %s with velocity %s; physics enabled."),
+		TEXT("%s dropped into the world with initial velocity %s; physics enabled."),
 		*GetNameSafe(this),
-		*GetNameSafe(Character),
-		*DropVelocity.ToString()
+		*InitialVelocity.ToString()
 	);
-
 	return true;
 }

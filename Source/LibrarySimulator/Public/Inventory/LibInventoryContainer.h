@@ -8,6 +8,7 @@
 #include "LibInventoryContainer.generated.h"
 
 class ULibInventoryItemInstance;
+class ULibInventoryItemDefinition;
 
 
 USTRUCT(BlueprintType)
@@ -42,6 +43,20 @@ public:
 		int32& OutCellIndex,
 		FText& OutFailureReason
 	);
+
+	bool CanStoreDefinitionInCell(
+		const ULibInventoryItemDefinition* Definition,
+		EInventorySlot Slot,
+		int32 CellIndex,
+		FText& OutFailureReason
+	) const;
+
+	bool TryAddItemToCell(
+		ULibInventoryItemInstance* Item,
+		EInventorySlot Slot,
+		int32 CellIndex,
+		FText& OutFailureReason
+	);
 	
 	bool TryRemoveItem(
 		EInventorySlot Slot,
@@ -57,6 +72,14 @@ public:
 		int32 ToCellIndex,
 		FText& OutFailureReason
 	);
+
+	bool CanMoveItemToCell(
+		EInventorySlot FromSlot,
+		int32 FromCellIndex,
+		EInventorySlot ToSlot,
+		int32 ToCellIndex,
+		FText& OutFailureReason
+	) const;
 
 private:
 	UPROPERTY()

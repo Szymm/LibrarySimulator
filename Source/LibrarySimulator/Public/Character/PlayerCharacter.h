@@ -11,6 +11,7 @@
 #include "PlayerCharacter.generated.h"
 
 class ULibInventoryComponent;
+class ULibInventoryScreenWidget;
 class UCarryComponent;
 class UCameraComponent;
 class UInputMappingContext;
@@ -51,12 +52,19 @@ public:
 	
 	UInteractionComponent* GetInteractionComponent() const;
 	ULibInventoryComponent* GetInventoryComponent() const;
+	void CloseInventoryUIAfterHold();
 
 	FOnPlayerInputAction OnPlayerInputAction;
 	
 	USceneComponent* GetHoldPoint() const;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI|Inventory")
+	TSubclassOf<ULibInventoryScreenWidget> InventoryScreenWidgetClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ULibInventoryScreenWidget> InventoryScreenWidget;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Carry")
 	TObjectPtr<UCarryComponent> CarryComponent;
 	
@@ -87,9 +95,13 @@ private:
 	);
 	
 	void UpdateInteractionTrace();
+	void ToggleInventoryUI();
+	void OpenInventoryUI();
+	void CloseInventoryUI();
 
 	void SetSprinting(bool bNewSprinting);
 	void ApplySprintMovementSpeed() const;
 
 	bool bIsSprinting = false;
+	bool bIsInventoryOpen = false;
 };

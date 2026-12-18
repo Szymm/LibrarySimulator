@@ -52,7 +52,7 @@ bool ULibInventoryContainer::InitializeFromDefaults(
         ULibInventoryItemInstance* Instance =
             NewObject<ULibInventoryItemInstance>(this);
 
-        Instance->Initialize(Entry.ItemDefinition);
+        Instance->Initialize(Entry.ItemDefinition, Entry.ItemVariantId);
 
         int32 AddedCellIndex = INDEX_NONE;
         bool bAdded = TryAddItem(
@@ -66,9 +66,10 @@ bool ULibInventoryContainer::InitializeFromDefaults(
             UE_LOG(
                 LogLibraryInventory,
                 Log,
-                TEXT("%s added %s to % slot."),
+                TEXT("%s added %s (variant '%s') to %s slot."),
                 *GetName(),
                 *Instance->GetName(),
+                *Entry.ItemVariantId.ToString(),
                 *UEnum::GetValueAsString(Entry.Slot)
             );
         }
@@ -77,9 +78,10 @@ bool ULibInventoryContainer::InitializeFromDefaults(
             UE_LOG(
                 LogLibraryInventory,
                 Warning,
-                TEXT("%s failed to add %s to %s slot. Reason: %s"),
+                TEXT("%s failed to add %s (variant '%s') to %s slot. Reason: %s"),
                 *GetName(),
                 *Instance->GetName(),
+                *Entry.ItemVariantId.ToString(),
                 *UEnum::GetValueAsString(Entry.Slot),
                 *OutFailureReason.ToString()
             );
@@ -187,6 +189,103 @@ bool ULibInventoryContainer::TryAddItem(
     OutCellIndex = FreeCellIndex;
     OutFailureReason = FText::GetEmpty();
     return true;
+}
+
+bool ULibInventoryContainer::CanStoreDefinitionInCell(
+	const ULibInventoryItemDefinition* Definition,
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason) const
+{
+	if (!IsValid(Definition))
+	{
+		OutFailureReason = FText::FromString(TEXT("Invalid item definition."));
+		return false;
+	}
+
+	if (!Definition->bCanBeStoredInInventory)
+	{
+		OutFailureReason = FText::FromString(TEXT("Cannot store this item."));
+		return false;
+	}
+
+	if (!Definition->AllowedSlots.IsEmpty()
+		&& !Definition->AllowedSlots.Contains(Slot))
+	{
+		OutFailureReason = FText::FromString(TEXT("Wrong slot."));
+		return false;
+	}
+
+	const FLibInventorySlot* TargetSlot = FindSlot(Slot);
+	if (!TargetSlot)
+	{
+		OutFailureReason = FText::FromString(TEXT("This slot is not configured."));
+		return false;
+	}
+
+	if (!TargetSlot->Cells.IsValidIndex(CellIndex))
+	{
+		OutFailureReason = FText::FromString(TEXT("This cell does not exist."));
+		return false;
+	}
+
+	if (IsValid(TargetSlot->Cells[CellIndex]))
+	{
+		OutFailureReason = FText::FromString(TEXT("This cell is occupied."));
+		return false;
+	}
+
+	OutFailureReason = FText::GetEmpty();
+	return true;
+}
+
+bool ULibInventoryContainer::TryAddItemToCell(
+	ULibInventoryItemInstance* Item,
+	EInventorySlot Slot,
+	int32 CellIndex,
+	FText& OutFailureReason)
+{
+	if (!IsValid(Item) || !IsValid(Item->GetDefinition()))
+	{
+		OutFailureReason = FText::FromString(TEXT("Invalid inventory item."));
+		return false;
+	}
+
+	if (!CanStoreDefinitionInCell(
+		Item->GetDefinition(),
+		Slot,
+		CellIndex,
+		OutFailureReason))
+	{
+		return false;
+	}
+
+	for (const FLibInventorySlot& ExistingSlot : Slots)
+	{
+		for (const TObjectPtr<ULibInventoryItemInstance>& ExistingItem
+			: ExistingSlot.Cells)
+		{
+			if (IsValid(ExistingItem)
+				&& ExistingItem->GetInstanceId() == Item->GetInstanceId())
+			{
+				OutFailureReason = FText::FromString(
+					TEXT("This item is already stored."));
+				return false;
+			}
+		}
+	}
+
+	FLibInventorySlot* TargetSlot = FindSlot(Slot);
+	check(TargetSlot);
+	TargetSlot->Cells[CellIndex] = Item;
+	OutFailureReason = FText::GetEmpty();
+
+	UE_LOG(LogLibraryInventory, Log,
+		TEXT("Added item %s to slot %s, cell %d."),
+		*GetNameSafe(Item),
+		*UEnum::GetValueAsString(Slot),
+		CellIndex);
+	return true;
 }
 
 bool ULibInventoryContainer::TryRemoveItem(
@@ -483,4 +582,58 @@ bool ULibInventoryContainer::TryMoveItem(
     );
 
     return true;
+}
+
+bool ULibInventoryContainer::CanMoveItemToCell(
+	EInventorySlot FromSlot,
+	int32 FromCellIndex,
+	EInventorySlot ToSlot,
+	int32 ToCellIndex,
+	FText& OutFailureReason) const
+{
+	const FLibInventorySlot* SourceSlot = FindSlot(FromSlot);
+	const FLibInventorySlot* DestinationSlot = FindSlot(ToSlot);
+	if (!SourceSlot || !DestinationSlot)
+	{
+		OutFailureReason = FText::FromString(TEXT("Slot is not configured."));
+		return false;
+	}
+	if (!SourceSlot->Cells.IsValidIndex(FromCellIndex)
+		|| !DestinationSlot->Cells.IsValidIndex(ToCellIndex))
+	{
+		OutFailureReason = FText::FromString(TEXT("Inventory cell does not exist."));
+		return false;
+	}
+
+	const ULibInventoryItemInstance* Item = SourceSlot->Cells[FromCellIndex];
+	if (!IsValid(Item) || !IsValid(Item->GetDefinition()))
+	{
+		OutFailureReason = FText::FromString(TEXT("Source cell has no valid item."));
+		return false;
+	}
+	if (SourceSlot == DestinationSlot && FromCellIndex == ToCellIndex)
+	{
+		OutFailureReason = FText::GetEmpty();
+		return true;
+	}
+	const ULibInventoryItemDefinition* Definition = Item->GetDefinition();
+	if (!Definition->bCanBeStoredInInventory)
+	{
+		OutFailureReason = FText::FromString(TEXT("This item cannot be stored in inventory."));
+		return false;
+	}
+	if (!Definition->AllowedSlots.IsEmpty()
+		&& !Definition->AllowedSlots.Contains(ToSlot))
+	{
+		OutFailureReason = FText::FromString(TEXT("Wrong slot."));
+		return false;
+	}
+	if (IsValid(DestinationSlot->Cells[ToCellIndex]))
+	{
+		OutFailureReason = FText::FromString(TEXT("This cell is occupied."));
+		return false;
+	}
+
+	OutFailureReason = FText::GetEmpty();
+	return true;
 }

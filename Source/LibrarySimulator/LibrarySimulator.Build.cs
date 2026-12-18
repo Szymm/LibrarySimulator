@@ -13,6 +13,7 @@ public class LibrarySimulator : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
+			"UMG",
 			"InputCore",
 			"EnhancedInput",
 			"GameplayAbilities",

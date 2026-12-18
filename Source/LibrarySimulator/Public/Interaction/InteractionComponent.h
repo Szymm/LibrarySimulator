@@ -73,4 +73,7 @@ protected:
         ELibraryInteractionType RequestedAction,
         AActor* RequestedSubject
     );
+    
+private:
+    bool bWasWithinInteractionRange = false;
 };

@@ -8,12 +8,45 @@
 #include "Components/SceneComponent.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractionComponent.h"
+#include "Logging/LibraryLogCategories.h"
 
 APickableItemBase::APickableItemBase()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	SetReplicates(true);
 	SetReplicateMovement(true);
+}
+
+void APickableItemBase::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (IsValid(ObjectMesh))
+	{
+		DefaultObjectMeshRelativeTransform = ObjectMesh->GetRelativeTransform();
+	}
+}
+
+FTransform APickableItemBase::GetDesiredCarryTransform() const
+{
+	if (!IsValid(CarryTarget))
+	{
+		return FTransform::Identity;
+	}
+
+	const FTransform CarryTargetTransform =
+		CarryTarget->GetComponentTransform();
+	const FVector DesiredLocation =
+		CarryTargetTransform.TransformPosition(CarryLocationOffset);
+	const FQuat DesiredRotation =
+		CarryTargetTransform.GetRotation()
+		* CarryRotationOffset.Quaternion();
+
+	return FTransform(
+		DesiredRotation,
+		DesiredLocation,
+		CarryTargetTransform.GetScale3D()
+	);
 }
 
 void APickableItemBase::Tick(float DeltaSeconds)
@@ -27,18 +60,28 @@ void APickableItemBase::Tick(float DeltaSeconds)
 
 	if (IsValid(CarryTarget))
 	{
+		const FTransform DesiredCarryTransform = GetDesiredCarryTransform();
 		const float DistanceToHoldPoint = FVector::Distance(
-			GetActorLocation(),
-			CarryTarget->GetComponentLocation()
+			ObjectMesh->GetComponentLocation(),
+			DesiredCarryTransform.GetLocation()
 		);
 
 		if (DistanceToHoldPoint > MaxCarryDistance)
 		{
+			UE_LOG(
+				LogLibraryInteraction,
+				Warning,
+				TEXT("%s exceeded carry range: %.1f > %.1f. Dropping."),
+				*GetNameSafe(this),
+				DistanceToHoldPoint,
+				MaxCarryDistance
+			);
+			
 			DropFromHands();
 			return;
 		}
 
-		UpdateCarryTransform(CarryTarget->GetComponentTransform());
+		UpdateCarryTransform(DesiredCarryTransform);
 		return;
 	}
 
@@ -47,19 +90,25 @@ void APickableItemBase::Tick(float DeltaSeconds)
 		return;
 	}
 
-	UPrimitiveComponent* RootPrimitive =
-		Cast<UPrimitiveComponent>(GetRootComponent());
+	UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh);
 
-	if (!RootPrimitive || !RootPrimitive->IsSimulatingPhysics())
+	if (!ObjectPrimitive || !ObjectPrimitive->IsSimulatingPhysics())
 	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Warning,
+			TEXT("%s stopped settling because ObjectMesh is invalid or physics is no longer active."),
+			*GetNameSafe(this)
+		);
 		bDroppedPhysicsActive = false;
 		return;
 	}
 
 	const bool bAlmostStopped =
-		RootPrimitive->GetPhysicsLinearVelocity().Size()
+		ObjectPrimitive->GetPhysicsLinearVelocity().Size()
 			<= SettleLinearSpeed
-		&& RootPrimitive->GetPhysicsAngularVelocityInDegrees().Size()
+		&& ObjectPrimitive->GetPhysicsAngularVelocityInDegrees().Size()
 			<= SettleAngularSpeed;
 
 	if (!bAlmostStopped)
@@ -72,10 +121,34 @@ void APickableItemBase::Tick(float DeltaSeconds)
 
 	if (TimeBelowSettleSpeed >= SettleDuration)
 	{
-		RootPrimitive->SetPhysicsLinearVelocity(FVector::ZeroVector);
-		RootPrimitive->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
-		RootPrimitive->SetSimulatePhysics(false);
+		const FTransform SettledMeshTransform = ObjectPrimitive->GetComponentTransform();
+		ObjectPrimitive->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		ObjectPrimitive->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		ObjectPrimitive->SetSimulatePhysics(false);
+
+		const FTransform ActorTransform =
+			DefaultObjectMeshRelativeTransform.Inverse()
+			* SettledMeshTransform;
+		SetActorTransform(
+			ActorTransform,
+			false,
+			nullptr,
+			ETeleportType::TeleportPhysics
+		);
+		ObjectMesh->AttachToComponent(
+			SceneRoot,
+			FAttachmentTransformRules::KeepRelativeTransform
+		);
+		ObjectMesh->SetRelativeTransform(DefaultObjectMeshRelativeTransform);
+
 		bDroppedPhysicsActive = false;
+		
+		UE_LOG(
+			LogLibraryInteraction,
+			Log,
+			TEXT("%s settled after drop; physics disabled."),
+			*GetNameSafe(this)
+		);
 	}
 }
 
@@ -87,8 +160,26 @@ bool APickableItemBase::QueryInteraction_Implementation(const FInteractionContex
 	APlayerCharacter* Character =
 		Cast<APlayerCharacter>(Context.Instigator);
 
-	if (!IsValid(Character) || !Character->GetCarryComponent())
+	if (!IsValid(Character))
 	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Warning,
+			TEXT("%s cannot provide an interaction: instigator is not a valid player character."),
+			*GetNameSafe(this)
+		);
+		return false;
+	}
+	
+	if (!Character->GetCarryComponent())
+	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Error,
+			TEXT("%s cannot provide an interaction: %s has no CarryComponent."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
 		return false;
 	}
 
@@ -98,6 +189,14 @@ bool APickableItemBase::QueryInteraction_Implementation(const FInteractionContex
 
 	if (Carry->GetHeldItem() == this)
 	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Log,
+			TEXT("%s is held by %s and offers drop."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
+		
 		OutOption.InteractionType = ELibraryInteractionType::Drop;
 		OutOption.Subject = this;
 		OutOption.bAvailable = true;
@@ -109,6 +208,27 @@ bool APickableItemBase::QueryInteraction_Implementation(const FInteractionContex
 	OutOption.bAvailable =
 		Carry->GetHeldItem() == nullptr
 		&& CanBePickedUp(Character);
+	
+	if (OutOption.bAvailable)
+	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Log,
+			TEXT("%s offers pickup to %s."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
+	}
+	else
+	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Warning,
+			TEXT("%s cannot currently be picked up by %s: hands occupied or CanBePickedUp returned false."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
+	}
 
 	return true;
 }
@@ -121,9 +241,14 @@ bool APickableItemBase::HandleInteraction_Implementation(const FInteractionConte
 
 	if (!IsValid(Character))
 	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Warning,
+			TEXT("%s interaction failed: instigator is not a valid player character."),
+			*GetNameSafe(this)
+		);
 		return false;
 	}
-
 	if (Option.InteractionType == ELibraryInteractionType::PickUp)
 	{
 		return CanBePickedUp(Character)
@@ -135,32 +260,70 @@ bool APickableItemBase::HandleInteraction_Implementation(const FInteractionConte
 		return DropFromHands();
 	}
 
+	UE_LOG(
+		LogLibraryInteraction,
+		Warning,
+		TEXT("%s cannot handle interaction type %s."),
+		*GetNameSafe(this),
+		*UEnum::GetValueAsString(Option.InteractionType)
+	);
 	return false;
 }
 
 bool APickableItemBase::CanBePickedUp_Implementation(APlayerCharacter* Character) const
 {
-	return IsValid(Character) && CanInteract(Character);
+	const bool bCanPickUp = IsValid(Character) && CanInteract(Character);
+
+	if (!bCanPickUp)
+	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Warning,
+			TEXT("%s rejected pickup for %s: character is invalid or CanInteract returned false."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
+	}
+
+	return bCanPickUp;
 }
 
 bool APickableItemBase::BeginCarry(USceneComponent* HoldPoint)
 {
-	if (!HasAuthority() || !IsValid(HoldPoint))
+	if (!HasAuthority())
 	{
+		UE_LOG(LogLibraryInteraction, Warning,
+			TEXT("%s cannot begin carry: call was not made on authority."),
+			*GetNameSafe(this));
 		return false;
 	}
 
-	UPrimitiveComponent* RootPrimitive =
-		Cast<UPrimitiveComponent>(GetRootComponent());
+	if (!IsValid(HoldPoint))
+	{
+		UE_LOG(LogLibraryInteraction, Warning,
+			TEXT("%s cannot begin carry: hold point is invalid."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh);
 
 	APlayerCharacter* Character =
 		Cast<APlayerCharacter>(HoldPoint->GetOwner());
 
-	if (!RootPrimitive
+	if (!ObjectPrimitive
 		|| !Character
 		|| !Character->GetCarryComponent()
 		|| !Character->GetCarryComponent()->TrySetHeldItem(this))
 	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Log,
+			TEXT("%s failed to be held by %s."),
+			*GetNameSafe(this),
+			*GetNameSafe(Character)
+		);
 		return false;
 	}
 
@@ -169,17 +332,27 @@ bool APickableItemBase::BeginCarry(USceneComponent* HoldPoint)
 	TimeBelowSettleSpeed = 0.0f;
 	SetOwner(Character);
 
-	RootPrimitive->SetSimulatePhysics(false);
-	RootPrimitive->SetEnableGravity(false);
-	RootPrimitive->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	ObjectPrimitive->SetSimulatePhysics(false);
+	ObjectPrimitive->SetEnableGravity(false);
+	ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 
-	FHitResult Hit;
-	SetActorLocationAndRotation(
-		HoldPoint->GetComponentLocation(),
-		HoldPoint->GetComponentRotation(),
-		true,
-		&Hit,
-		ETeleportType::None
+	if (ObjectMesh->GetAttachParent() != SceneRoot)
+	{
+		ObjectMesh->AttachToComponent(
+			SceneRoot,
+			FAttachmentTransformRules::KeepRelativeTransform
+		);
+		ObjectMesh->SetRelativeTransform(DefaultObjectMeshRelativeTransform);
+	}
+
+	UpdateCarryTransform(GetDesiredCarryTransform());
+	
+	UE_LOG(
+		LogLibraryInteraction,
+		Log,
+		TEXT("%s is now held by %s."),
+		*GetNameSafe(this),
+		*GetNameSafe(Character)
 	);
 
 	return true;
@@ -192,13 +365,36 @@ void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 		return;
 	}
 
+	if (!IsValid(ObjectMesh)
+		|| !IsValid(SceneRoot)
+		|| ObjectMesh->GetAttachParent() != SceneRoot)
+	{
+		UE_LOG(
+			LogLibraryInteraction,
+			Error,
+			TEXT("%s cannot update carry transform: ObjectMesh is invalid or not attached to SceneRoot."),
+			*GetNameSafe(this)
+		);
+		return;
+	}
+
 	FHitResult Hit;
-	SetActorLocationAndRotation(
+	ObjectMesh->SetWorldLocationAndRotation(
 		DesiredTransform.GetLocation(),
 		DesiredTransform.GetRotation(),
 		true,
 		&Hit,
 		ETeleportType::None
+	);
+
+	const FTransform ActorTransform =
+		ObjectMesh->GetRelativeTransform().Inverse()
+		* ObjectMesh->GetComponentTransform();
+	SetActorTransform(
+		ActorTransform,
+		false,
+		nullptr,
+		ETeleportType::TeleportPhysics
 	);
 }
 
@@ -209,30 +405,41 @@ bool APickableItemBase::DropFromHands()
 		return false;
 	}
 
-	UPrimitiveComponent* RootPrimitive =
-		Cast<UPrimitiveComponent>(GetRootComponent());
+	UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh);
 
 	APlayerCharacter* Character =
 		Cast<APlayerCharacter>(CarryTarget->GetOwner());
 
-	if (!RootPrimitive || !Character || !Character->GetCarryComponent())
+	if (!ObjectPrimitive || !Character || !Character->GetCarryComponent())
 	{
 		return false;
 	}
+
+	const FVector DropVelocity = Character->GetVelocity();
 
 	Character->GetCarryComponent()->ClearHeldItem(this);
 
 	CarryTarget = nullptr;
 	SetOwner(nullptr);
 
-	RootPrimitive->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	RootPrimitive->SetEnableGravity(true);
-	RootPrimitive->SetSimulatePhysics(true);
-	RootPrimitive->SetPhysicsLinearVelocity(FVector::ZeroVector);
-	RootPrimitive->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	ObjectPrimitive->SetEnableGravity(true);
+	ObjectPrimitive->SetSimulatePhysics(true);
+	ObjectPrimitive->SetPhysicsLinearVelocity(DropVelocity);
+	ObjectPrimitive->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 
 	bDroppedPhysicsActive = true;
 	TimeBelowSettleSpeed = 0.0f;
+	
+	UE_LOG(
+		LogLibraryInteraction,
+		Log,
+		TEXT("%s dropped by %s with velocity %s; physics enabled."),
+		*GetNameSafe(this),
+		*GetNameSafe(Character),
+		*DropVelocity.ToString()
+	);
 
 	return true;
 }

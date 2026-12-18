@@ -23,29 +23,6 @@ public:
 
 	UBaseAttributeSet();
 
-	// Meta Attribute
-	UPROPERTY()
-	FGameplayAttributeData IncomingDamage;
-	ATTRIBUTE_ACCESSORS(UBaseAttributeSet, IncomingDamage)
-
-	// Combat Attributes
-	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_AttackPower, Category = "Attributes|Combat")
-	FGameplayAttributeData AttackPower;
-	ATTRIBUTE_ACCESSORS(UBaseAttributeSet, AttackPower)
-
-	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_Armor, Category = "Attributes|Combat")
-	FGameplayAttributeData Armor;
-	ATTRIBUTE_ACCESSORS(UBaseAttributeSet, Armor)
-
-	// Resistances
-	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_FireResistance, Category = "Attributes|Resistance")
-	FGameplayAttributeData FireResistance;
-	ATTRIBUTE_ACCESSORS(UBaseAttributeSet, FireResistance)
-
-	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_BulletResistance, Category = "Attributes|Resistance")
-	FGameplayAttributeData BulletResistance;
-	ATTRIBUTE_ACCESSORS(UBaseAttributeSet, BulletResistance)
-
 	// Health
 	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Attributes")
 	FGameplayAttributeData Health;
@@ -70,18 +47,6 @@ public:
 	virtual void PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data) override;
 
 protected:
-	UFUNCTION()
-	void OnRep_AttackPower(const FGameplayAttributeData& OldValue);
-
-	UFUNCTION()
-	void OnRep_Armor(const FGameplayAttributeData& OldValue);
-
-	UFUNCTION()
-	void OnRep_FireResistance(const FGameplayAttributeData& OldValue);
-
-	UFUNCTION()
-	void OnRep_BulletResistance(const FGameplayAttributeData& OldValue);
-
 	UFUNCTION()
 	void OnRep_Health(const FGameplayAttributeData& OldValue);
 

@@ -17,9 +17,6 @@ struct FLibInventoryEntry
     UPROPERTY(EditAnywhere, BlueprintReadOnly)
     TObjectPtr<ULibInventoryItemDefinition> ItemDefinition = nullptr;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ClampMin = "1"))
-    int32 Count = 1;
-
     UPROPERTY(EditAnywhere, BlueprintReadOnly)
     EInventorySlot Slot = EInventorySlot::None;
 };

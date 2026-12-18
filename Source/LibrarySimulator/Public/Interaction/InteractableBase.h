@@ -69,11 +69,11 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
     TArray<ELibraryPlayerRole> AllowedRoles;
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction|Pickup")
-    bool bCanBeHeld = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+    TObjectPtr<USceneComponent> SceneRoot;
     
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
-    TObjectPtr<UStaticMeshComponent> Cube;
+    TObjectPtr<UStaticMeshComponent> ObjectMesh;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
     TObjectPtr<ULibInteractionBoxComponent> LibInteractionBox;

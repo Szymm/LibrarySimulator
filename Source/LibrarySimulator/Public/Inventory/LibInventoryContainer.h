@@ -9,17 +9,6 @@
 
 class ULibInventoryItemInstance;
 
-USTRUCT(BlueprintType)
-struct FLibInventoryStack
-{
-	GENERATED_BODY()
-
-	UPROPERTY(BlueprintReadOnly)
-	TObjectPtr<ULibInventoryItemInstance> Item = nullptr;
-
-	UPROPERTY(BlueprintReadOnly, meta = (ClampMin = "1"))
-	int32 Count = 1;
-};
 
 USTRUCT(BlueprintType)
 struct FLibInventorySlot
@@ -29,8 +18,9 @@ struct FLibInventorySlot
 	UPROPERTY(BlueprintReadOnly)
 	FLibInventorySlotSetup Setup;
 
+	/** One cell holds at most one inventory item. */
 	UPROPERTY(BlueprintReadOnly)
-	TArray<FLibInventoryStack> Stacks;
+	TArray<TObjectPtr<ULibInventoryItemInstance>> Cells;
 };
 
 UCLASS(BlueprintType)
@@ -46,12 +36,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Inventory")
 	const TArray<FLibInventorySlot>& GetSlots() const { return Slots; }
 
-	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	bool TryAddItem(
 		ULibInventoryItemInstance* Item,
-		int32 Count,
 		EInventorySlot Slot,
-		FText& OutFailureReason);
+		int32& OutCellIndex,
+		FText& OutFailureReason
+	);
+	
+	bool TryRemoveItem(
+		EInventorySlot Slot,
+		int32 CellIndex,
+		ULibInventoryItemInstance*& OutRemovedItem,
+		FText& OutFailureReason
+	);
+	
+	bool TryMoveItem(
+		EInventorySlot FromSlot,
+		int32 FromCellIndex,
+		EInventorySlot ToSlot,
+		int32 ToCellIndex,
+		FText& OutFailureReason
+	);
 
 private:
 	UPROPERTY()
@@ -59,10 +64,4 @@ private:
 
 	FLibInventorySlot* FindSlot(EInventorySlot Slot);
 	const FLibInventorySlot* FindSlot(EInventorySlot Slot) const;
-
-	bool CanAddDefinition(
-		const ULibInventoryItemDefinition* Definition,
-		int32 Count,
-		EInventorySlot Slot,
-		FText& OutFailureReason) const;
 };

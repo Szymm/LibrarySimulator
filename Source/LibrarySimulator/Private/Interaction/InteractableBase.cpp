@@ -10,9 +10,12 @@ AInteractableBase::AInteractableBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
 
-	Cube = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Cube"));
-	SetRootComponent(Cube);
-	Cube->SetRelativeScale3D(FVector(0.3f));
+	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+	SetRootComponent(SceneRoot);
+
+	ObjectMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ObjectMesh"));
+	ObjectMesh->SetupAttachment(SceneRoot);
+	ObjectMesh->SetRelativeScale3D(FVector(0.3f));
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(
 		TEXT("/Engine/BasicShapes/Cube.Cube")
@@ -20,21 +23,21 @@ AInteractableBase::AInteractableBase()
 
 	if (CubeMesh.Succeeded())
 	{
-		Cube->SetStaticMesh(CubeMesh.Object);
+		ObjectMesh->SetStaticMesh(CubeMesh.Object);
 	}
 
 	// Physical collision used when sweeping the held item.
-	Cube->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	Cube->SetCollisionObjectType(ECC_WorldDynamic);
-	Cube->SetCollisionResponseToAllChannels(ECR_Block);
-	Cube->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	Cube->SetSimulatePhysics(false);
+	ObjectMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	ObjectMesh->SetCollisionObjectType(ECC_WorldDynamic);
+	ObjectMesh->SetCollisionResponseToAllChannels(ECR_Block);
+	ObjectMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	ObjectMesh->SetSimulatePhysics(false);
 
 	LibInteractionBox =
 		CreateDefaultSubobject<ULibInteractionBoxComponent>(
 			TEXT("LibInteractionBox")
 		);
-	LibInteractionBox->SetupAttachment(Cube);
+	LibInteractionBox->SetupAttachment(ObjectMesh);
 }
 
 bool AInteractableBase::QueryInteraction_Implementation(

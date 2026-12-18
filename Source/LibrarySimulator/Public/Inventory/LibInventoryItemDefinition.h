@@ -17,38 +17,26 @@ class LIBRARYSIMULATOR_API ULibInventoryItemDefinition : public UDataAsset
 	GENERATED_BODY()
 
 public:
+	/** Broad category tag, such as Item.Book or Item.Key. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
 	FGameplayTag ItemTag;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
-	FText DisplayName;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
 	TObjectPtr<UTexture2D> Icon = nullptr;
+
+	/** Catalog containing the specific variants for this item category. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variants")
+	TObjectPtr<UDataTable> VariantDataTable = nullptr;
 
 	/** Physical representation spawned when taken out of a container. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World")
 	TSubclassOf<AActor> WorldActorClass;
 
-	/** Whether this item can be carried as a physical object in the player's hand. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Handling")
-	bool bCanBeHeld = true;
-
 	/** Whether this item can also be transferred into an inventory container. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Handling")
 	bool bCanBeStoredInInventory = false;
 
-	/** 1 means nonstackable; larger values allow stacks. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory",
-		meta = (ClampMin = "1"))
-	int32 MaxStackCount = 1;
-
-	/** Capacity used by one stack, regardless of its item count. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory",
-		meta = (ClampMin = "1"))
-	int32 StackCapacityCost = 1;
-
-	/** Empty means the item can be stored in any slot. */
+	/** Empty means the item can be stored in any slot.  */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
 	TArray<EInventorySlot> AllowedSlots;
 };

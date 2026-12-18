@@ -2,6 +2,10 @@
 
 
 #include "Interaction/CarryComponent.h"
+
+#include "GameFramework/Pawn.h"
+#include "Interaction/InteractionComponent.h"
+#include "Logging/LibraryLogCategories.h"
 #include "Net/UnrealNetwork.h"
 
 
@@ -26,6 +30,17 @@ bool UCarryComponent::TrySetHeldItem(AActor* NewItem)
 	}
 
 	HeldItem = NewItem;
+	
+	UE_LOG(
+		LogLibraryInteraction,
+		Log,
+		TEXT("%s now holds %s."),
+		*GetNameSafe(GetOwner()),
+		*GetNameSafe(NewItem)
+	);
+
+	NotifyInteractionStateChanged();
+	
 	return true;
 }
 
@@ -36,6 +51,36 @@ void UCarryComponent::ClearHeldItem(AActor* Item)
 		&& HeldItem == Item)
 	{
 		HeldItem = nullptr;
+		
+		UE_LOG(
+			LogLibraryInteraction,
+			Log,
+			TEXT("%s released held item %s."),
+			*GetNameSafe(GetOwner()),
+			*GetNameSafe(Item)
+		);
+
+		NotifyInteractionStateChanged();
+	}
+}
+
+void UCarryComponent::OnRep_HeldItem()
+{
+	NotifyInteractionStateChanged();
+}
+
+void UCarryComponent::NotifyInteractionStateChanged() const
+{
+	const APawn* OwningPawn = Cast<APawn>(GetOwner());
+	if (!OwningPawn || !OwningPawn->IsLocallyControlled())
+	{
+		return;
+	}
+
+	if (UInteractionComponent* InteractionComponent =
+		OwningPawn->FindComponentByClass<UInteractionComponent>())
+	{
+		InteractionComponent->RefreshInteraction();
 	}
 }
 

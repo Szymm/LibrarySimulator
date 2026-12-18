@@ -14,6 +14,8 @@
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionComponent.h"
+#include "Inventory/LibInventoryComponent.h"
+#include "Logging/LibraryLogCategories.h"
 
 APlayerCharacter::APlayerCharacter()
 {
@@ -29,6 +31,7 @@ APlayerCharacter::APlayerCharacter()
     );
     
     CarryComponent = CreateDefaultSubobject<UCarryComponent>(TEXT("CarryComponent"));
+    InventoryComponent =CreateDefaultSubobject<ULibInventoryComponent>(TEXT("InventoryComponent"));
 
     FirstPersonCamera->SetupAttachment(GetRootComponent());
     FirstPersonCamera->SetRelativeLocation(FVector(0.0f, 0.0f, 64.0f));
@@ -46,6 +49,34 @@ APlayerCharacter::APlayerCharacter()
 void APlayerCharacter::BeginPlay()
 {
     ABaseCharacter::BeginPlay();
+
+    if (!HasAuthority())
+    {
+        return;
+    }
+
+    if (!IsValid(InventoryComponent))
+    {
+        UE_LOG(
+            LogLibraryInventory,
+            Error,
+            TEXT("%s cannot initialize inventory: InventoryComponent is invalid."),
+            *GetNameSafe(this)
+        );
+        return;
+    }
+
+    FText FailureReason;
+    if (!InventoryComponent->InitializeInventory(FailureReason))
+    {
+        UE_LOG(
+            LogLibraryInventory,
+            Error,
+            TEXT("%s failed to initialize its starting inventory. Reason: %s"),
+            *GetNameSafe(this),
+            *FailureReason.ToString()
+        );
+    }
 }
 
 void APlayerCharacter::Tick(float DeltaSeconds)
@@ -170,6 +201,11 @@ UCarryComponent* APlayerCharacter::GetCarryComponent() const
 UInteractionComponent* APlayerCharacter::GetInteractionComponent() const
 {
     return InteractionComponent;
+}
+
+ULibInventoryComponent* APlayerCharacter::GetInventoryComponent() const
+{
+    return InventoryComponent;
 }
 
 USceneComponent* APlayerCharacter::GetHoldPoint() const
@@ -297,6 +333,14 @@ void APlayerCharacter::UpdateInteractionTrace()
     );
 
     AInteractableBase* Target = Cast<AInteractableBase>(Hit.GetActor());
+
+    // When nothing interactable is under the crosshair, use the held item as
+    // the provider so its own interaction option (Drop) remains available.
+    if (!IsValid(Target) && CarryComponent)
+    {
+        Target = Cast<AInteractableBase>(CarryComponent->GetHeldItem());
+    }
+
     InteractionComponent->SetLookedAtTarget(Target);
 }
 

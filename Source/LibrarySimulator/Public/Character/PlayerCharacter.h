@@ -10,6 +10,7 @@
 #include "Input/PlayerInputConfig.h"
 #include "PlayerCharacter.generated.h"
 
+class ULibInventoryComponent;
 class UCarryComponent;
 class UCameraComponent;
 class UInputMappingContext;
@@ -49,6 +50,7 @@ public:
 	UCarryComponent* GetCarryComponent() const;
 	
 	UInteractionComponent* GetInteractionComponent() const;
+	ULibInventoryComponent* GetInventoryComponent() const;
 
 	FOnPlayerInputAction OnPlayerInputAction;
 	
@@ -57,6 +59,9 @@ public:
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Carry")
 	TObjectPtr<UCarryComponent> CarryComponent;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+	TObjectPtr<ULibInventoryComponent> InventoryComponent;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
 	TObjectPtr<USceneComponent> HoldPoint;

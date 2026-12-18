@@ -26,6 +26,11 @@ public:
 	) const override;
 
 protected:
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Carry")
+	UFUNCTION()
+	void OnRep_HeldItem();
+
+	void NotifyInteractionStateChanged() const;
+
+	UPROPERTY(ReplicatedUsing = OnRep_HeldItem, BlueprintReadOnly, Category = "Carry")
 	TObjectPtr<AActor> HeldItem = nullptr;
 };

@@ -4,6 +4,7 @@
 
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
+#include "Logging/LibraryLogCategories.h"
 
 bool ULibInventoryContainer::InitializeFromDefaults(
     const ULibInventoryDefaultsDataAsset* Defaults,
@@ -13,31 +14,37 @@ bool ULibInventoryContainer::InitializeFromDefaults(
 
     if (!IsValid(Defaults))
     {
-        OutFailureReason = FText::FromString(TEXT("Defaults asset is missing."));
+        OutFailureReason =
+            FText::FromString(TEXT("Defaults asset is missing."));
         return false;
     }
 
     for (const FLibInventorySlotSetup& Setup : Defaults->Slots)
     {
-        if (Setup.Slot == EInventorySlot::None)
+        if (Setup.Slot == EInventorySlot::None
+            || Setup.CapacityUnits < 0
+            || FindSlot(Setup.Slot))
         {
             OutFailureReason = FText::FromString(
-                TEXT("A slot setup uses None."));
+                TEXT("A pocket setup is invalid or duplicated.")
+            );
+            Slots.Reset();
             return false;
         }
 
         FLibInventorySlot NewSlot;
         NewSlot.Setup = Setup;
+        NewSlot.Cells.SetNum(Setup.CapacityUnits);
         Slots.Add(NewSlot);
     }
 
-    // Add each starting entry through normal validation.
     for (const FLibInventoryEntry& Entry : Defaults->StartingItems)
     {
-        if (!IsValid(Entry.ItemDefinition) || Entry.Count <= 0)
+        if (!IsValid(Entry.ItemDefinition))
         {
             OutFailureReason = FText::FromString(
-                TEXT("A starting inventory entry is invalid."));
+                TEXT("A starting inventory entry has no item definition.")
+            );
             Slots.Reset();
             return false;
         }
@@ -47,12 +54,36 @@ bool ULibInventoryContainer::InitializeFromDefaults(
 
         Instance->Initialize(Entry.ItemDefinition);
 
-        if (!TryAddItem(
+        int32 AddedCellIndex = INDEX_NONE;
+        bool bAdded = TryAddItem(
                 Instance,
-                Entry.Count,
                 Entry.Slot,
-                OutFailureReason))
+                AddedCellIndex,
+                OutFailureReason);
+	
+        if (bAdded)
         {
+            UE_LOG(
+                LogLibraryInventory,
+                Log,
+                TEXT("%s added %s to % slot."),
+                *GetName(),
+                *Instance->GetName(),
+                *UEnum::GetValueAsString(Entry.Slot)
+            );
+        }
+        else
+        {
+            UE_LOG(
+                LogLibraryInventory,
+                Warning,
+                TEXT("%s failed to add %s to %s slot. Reason: %s"),
+                *GetName(),
+                *Instance->GetName(),
+                *UEnum::GetValueAsString(Entry.Slot),
+                *OutFailureReason.ToString()
+            );
+            
             Slots.Reset();
             return false;
         }
@@ -68,7 +99,8 @@ FLibInventorySlot* ULibInventoryContainer::FindSlot(EInventorySlot Slot)
         [Slot](const FLibInventorySlot& Entry)
         {
             return Entry.Setup.Slot == Slot;
-        });
+        }
+    );
 }
 
 const FLibInventorySlot* ULibInventoryContainer::FindSlot(
@@ -78,102 +110,377 @@ const FLibInventorySlot* ULibInventoryContainer::FindSlot(
         [Slot](const FLibInventorySlot& Entry)
         {
             return Entry.Setup.Slot == Slot;
-        });
+        }
+    );
 }
 
-bool ULibInventoryContainer::CanAddDefinition(
-    const ULibInventoryItemDefinition* Definition,
-    int32 Count,
+bool ULibInventoryContainer::TryAddItem(
+    ULibInventoryItemInstance* Item,
     EInventorySlot Slot,
-    FText& OutFailureReason) const
+    int32& OutCellIndex,
+    FText& OutFailureReason)
 {
-    if (!IsValid(Definition) || Count <= 0)
+    OutCellIndex = INDEX_NONE;
+
+    if (!IsValid(Item) || !IsValid(Item->GetDefinition()))
     {
-        OutFailureReason = FText::FromString(TEXT("Invalid item or count."));
+        OutFailureReason =
+            FText::FromString(TEXT("Invalid inventory item."));
         return false;
     }
 
-    const FLibInventorySlot* TargetSlot = FindSlot(Slot);
-    if (!TargetSlot)
+    const ULibInventoryItemDefinition* Definition = Item->GetDefinition();
+
+    if (!Definition->bCanBeStoredInInventory)
     {
-        OutFailureReason = FText::FromString(TEXT("Slot is not configured."));
+        OutFailureReason =
+            FText::FromString(TEXT("This item cannot be stored."));
         return false;
     }
 
     if (!Definition->AllowedSlots.IsEmpty()
         && !Definition->AllowedSlots.Contains(Slot))
     {
-        OutFailureReason = FText::FromString(
-            TEXT("This item is not allowed in that slot."));
-        return false;
-    }
-
-    const int32 MaxStack = FMath::Max(1, Definition->MaxStackCount);
-    const int32 NewStackCount = FMath::DivideAndRoundUp(Count, MaxStack);
-
-    int32 UsedCapacity = 0;
-    for (const FLibInventoryStack& Stack : TargetSlot->Stacks)
-    {
-        if (IsValid(Stack.Item) && IsValid(Stack.Item->GetDefinition()))
-        {
-            UsedCapacity += Stack.Item->GetDefinition()->StackCapacityCost;
-        }
-    }
-
-    const int32 NewCapacity =
-        NewStackCount * Definition->StackCapacityCost;
-
-    if (UsedCapacity + NewCapacity > TargetSlot->Setup.CapacityUnits)
-    {
-        OutFailureReason = FText::FromString(TEXT("Slot is full."));
-        return false;
-    }
-
-    OutFailureReason = FText::GetEmpty();
-    return true;
-}
-
-bool ULibInventoryContainer::TryAddItem(
-    ULibInventoryItemInstance* Item,
-    int32 Count,
-    EInventorySlot Slot,
-    FText& OutFailureReason)
-{
-    if (!IsValid(Item) || !IsValid(Item->GetDefinition()))
-    {
-        OutFailureReason = FText::FromString(TEXT("Invalid item instance."));
-        return false;
-    }
-
-    ULibInventoryItemDefinition* Definition = Item->GetDefinition();
-
-    if (!CanAddDefinition(Definition, Count, Slot, OutFailureReason))
-    {
+        OutFailureReason =
+            FText::FromString(TEXT("This item is not allowed in that pocket."));
         return false;
     }
 
     FLibInventorySlot* TargetSlot = FindSlot(Slot);
     if (!TargetSlot)
     {
-        OutFailureReason = FText::FromString(TEXT("Slot is not configured."));
+        OutFailureReason =
+            FText::FromString(TEXT("That pocket is not configured."));
         return false;
     }
 
-    const int32 MaxStack = FMath::Max(1, Definition->MaxStackCount);
-    int32 Remaining = Count;
-
-    while (Remaining > 0)
+    for (const FLibInventorySlot& ExistingSlot : Slots)
     {
-        const int32 ThisStackCount = FMath::Min(Remaining, MaxStack);
-
-        FLibInventoryStack NewStack;
-        NewStack.Item = Item;
-        NewStack.Count = ThisStackCount;
-        TargetSlot->Stacks.Add(NewStack);
-
-        Remaining -= ThisStackCount;
+        for (const TObjectPtr<ULibInventoryItemInstance>& ExistingItem
+            : ExistingSlot.Cells)
+        {
+            if (IsValid(ExistingItem)
+                && ExistingItem->GetInstanceId() == Item->GetInstanceId())
+            {
+                OutFailureReason =
+                    FText::FromString(TEXT("This item is already stored."));
+                return false;
+            }
+        }
     }
 
+    const int32 FreeCellIndex = TargetSlot->Cells.IndexOfByPredicate(
+        [](const TObjectPtr<ULibInventoryItemInstance>& Cell)
+        {
+            return !IsValid(Cell);
+        }
+    );
+
+    if (FreeCellIndex == INDEX_NONE)
+    {
+        OutFailureReason =
+            FText::FromString(TEXT("That pocket is full."));
+        return false;
+    }
+
+    TargetSlot->Cells[FreeCellIndex] = Item;
+    OutCellIndex = FreeCellIndex;
     OutFailureReason = FText::GetEmpty();
+    return true;
+}
+
+bool ULibInventoryContainer::TryRemoveItem(
+    EInventorySlot Slot,
+    int32 CellIndex,
+    ULibInventoryItemInstance*& OutRemovedItem,
+    FText& OutFailureReason)
+{
+    OutRemovedItem = nullptr;
+
+    FLibInventorySlot* TargetSlot = FindSlot(Slot);
+    if (!TargetSlot)
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("That pocket is not configured.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not remove item from slot %s, cell %d: slot is not configured. Reason: %s"),
+            *UEnum::GetValueAsString(Slot),
+            CellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    if (!TargetSlot->Cells.IsValidIndex(CellIndex))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("That inventory cell does not exist.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not remove item from slot %s, cell %d: cell index is invalid. Reason: %s"),
+            *UEnum::GetValueAsString(Slot),
+            CellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    ULibInventoryItemInstance* Item =
+        TargetSlot->Cells[CellIndex];
+
+    if (!IsValid(Item))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("That inventory cell is empty.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not remove item from slot %s, cell %d: cell is empty. Reason: %s"),
+            *UEnum::GetValueAsString(Slot),
+            CellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    OutRemovedItem = Item;
+    TargetSlot->Cells[CellIndex] = nullptr;
+    OutFailureReason = FText::GetEmpty();
+
+    UE_LOG(
+        LogLibraryInventory,
+        Log,
+        TEXT("Removed item %s, instance ID %s, from slot %s, cell %d."),
+        *GetNameSafe(Item),
+        *Item->GetInstanceId().ToString(),
+        *UEnum::GetValueAsString(Slot),
+        CellIndex
+    );
+
+    return true;
+}
+
+bool ULibInventoryContainer::TryMoveItem(
+    EInventorySlot FromSlot,
+    int32 FromCellIndex,
+    EInventorySlot ToSlot,
+    int32 ToCellIndex,
+    FText& OutFailureReason)
+{
+    FLibInventorySlot* SourceSlot = FindSlot(FromSlot);
+    if (!SourceSlot)
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The source pocket is not configured.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item from slot %s, cell %d: source pocket is not configured. Reason: %s"),
+            *UEnum::GetValueAsString(FromSlot),
+            FromCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    FLibInventorySlot* DestinationSlot = FindSlot(ToSlot);
+    if (!DestinationSlot)
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The destination pocket is not configured.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item to slot %s, cell %d: destination pocket is not configured. Reason: %s"),
+            *UEnum::GetValueAsString(ToSlot),
+            ToCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    if (!SourceSlot->Cells.IsValidIndex(FromCellIndex))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The source cell does not exist.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item from slot %s, cell %d: source cell index is invalid. Reason: %s"),
+            *UEnum::GetValueAsString(FromSlot),
+            FromCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    if (!DestinationSlot->Cells.IsValidIndex(ToCellIndex))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The destination cell does not exist.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item to slot %s, cell %d: destination cell index is invalid. Reason: %s"),
+            *UEnum::GetValueAsString(ToSlot),
+            ToCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    ULibInventoryItemInstance* Item =
+        SourceSlot->Cells[FromCellIndex];
+
+    if (!IsValid(Item))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The source cell is empty.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item from slot %s, cell %d: source cell is empty. Reason: %s"),
+            *UEnum::GetValueAsString(FromSlot),
+            FromCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    if (SourceSlot == DestinationSlot
+        && FromCellIndex == ToCellIndex)
+    {
+        OutFailureReason = FText::GetEmpty();
+
+        UE_LOG(
+            LogLibraryInventory,
+            Log,
+            TEXT("Move ignored: item %s is already in slot %s, cell %d."),
+            *GetNameSafe(Item),
+            *UEnum::GetValueAsString(FromSlot),
+            FromCellIndex
+        );
+
+        return true;
+    }
+
+    if (IsValid(DestinationSlot->Cells[ToCellIndex]))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The destination cell is occupied.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item %s from %s cell %d to %s cell %d: destination cell is occupied. Reason: %s"),
+            *GetNameSafe(Item),
+            *UEnum::GetValueAsString(FromSlot),
+            FromCellIndex,
+            *UEnum::GetValueAsString(ToSlot),
+            ToCellIndex,
+            *OutFailureReason.ToString()
+        );
+
+        return false;
+    }
+
+    const ULibInventoryItemDefinition* Definition =
+        Item->GetDefinition();
+
+    if (!IsValid(Definition))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("The item has no valid definition.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item %s: its item definition is invalid."),
+            *GetNameSafe(Item)
+        );
+
+        return false;
+    }
+
+    if (!Definition->bCanBeStoredInInventory)
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("This item cannot be stored in inventory.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item %s to slot %s: its definition disallows inventory storage."),
+            *GetNameSafe(Item),
+            *UEnum::GetValueAsString(ToSlot)
+        );
+
+        return false;
+    }
+
+    if (!Definition->AllowedSlots.IsEmpty()
+        && !Definition->AllowedSlots.Contains(ToSlot))
+    {
+        OutFailureReason = FText::FromString(
+            TEXT("This item is not allowed in the destination pocket.")
+        );
+
+        UE_LOG(
+            LogLibraryInventory,
+            Warning,
+            TEXT("Could not move item %s from %s to %s: destination slot is not allowed by its definition."),
+            *GetNameSafe(Item),
+            *UEnum::GetValueAsString(FromSlot),
+            *UEnum::GetValueAsString(ToSlot)
+        );
+
+        return false;
+    }
+
+    DestinationSlot->Cells[ToCellIndex] = Item;
+    SourceSlot->Cells[FromCellIndex] = nullptr;
+    OutFailureReason = FText::GetEmpty();
+
+    UE_LOG(
+        LogLibraryInventory,
+        Log,
+        TEXT("Moved item %s from slot %s, cell %d to slot %s, cell %d."),
+        *GetNameSafe(Item),
+        *UEnum::GetValueAsString(FromSlot),
+        FromCellIndex,
+        *UEnum::GetValueAsString(ToSlot),
+        ToCellIndex
+    );
+
     return true;
 }

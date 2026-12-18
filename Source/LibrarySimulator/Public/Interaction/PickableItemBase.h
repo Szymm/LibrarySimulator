@@ -6,6 +6,7 @@
 #include "Interaction/InteractableBase.h"
 #include "PickableItemBase.generated.h"
 
+class ULibInventoryItemDefinition;
 /**
  * 
  */
@@ -16,6 +17,7 @@ class LIBRARYSIMULATOR_API APickableItemBase : public AInteractableBase
 
 public:
 	APickableItemBase();
+	virtual void BeginPlay() override;
 	
 	virtual void Tick(float DeltaSeconds) override;
 	
@@ -41,6 +43,23 @@ public:
     bool DropFromHands();
 	
 protected:
+	/** Offset from CarryTarget, expressed in the target component's local space. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Carry")
+	FVector CarryLocationOffset = FVector::ZeroVector;
+
+	/** Rotation offset from CarryTarget, expressed in the target component's local space. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Carry")
+	FRotator CarryRotationOffset = FRotator::ZeroRotator;
+
+	FTransform GetDesiredCarryTransform() const;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
+	TObjectPtr<ULibInventoryItemDefinition> InventoryItemDefinition = nullptr;
+	
+	/** Row name in InventoryItemDefinition's VariantDataTable. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
+	FName ItemVariantId = NAME_None;
+	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Pickup|Drop",
 		meta = (ClampMin = "0.0"))
 	float MaxCarryDistance = 250.0f;
@@ -58,8 +77,10 @@ protected:
 	float SettleDuration = 0.4f;
 	
 	UPROPERTY()
-	TObjectPtr<USceneComponent> CarryTarget = nullptr;
+	TObjectPtr<USceneComponent> 
+	CarryTarget = nullptr;
 
 	bool bDroppedPhysicsActive = false;
 	float TimeBelowSettleSpeed = 0.0f;
+	FTransform DefaultObjectMeshRelativeTransform = FTransform::Identity;
 };

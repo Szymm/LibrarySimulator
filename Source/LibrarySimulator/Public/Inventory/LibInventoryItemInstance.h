@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "Inventory/InventoryItemVariantData.h"
 #include "LibInventoryItemInstance.generated.h"
 
 class ULibInventoryItemDefinition;
@@ -14,7 +15,10 @@ class LIBRARYSIMULATOR_API ULibInventoryItemInstance : public UObject
 	GENERATED_BODY()
 
 public:
-	void Initialize(ULibInventoryItemDefinition* InDefinition);
+	void Initialize(
+		ULibInventoryItemDefinition* InDefinition,
+		FName InVariantId = NAME_None
+	);
 
 	UFUNCTION(BlueprintPure, Category = "Inventory")
 	ULibInventoryItemDefinition* GetDefinition() const
@@ -28,9 +32,22 @@ public:
 		return InstanceId;
 	}
 
+	UFUNCTION(BlueprintPure, Category = "Inventory")
+	FName GetVariantId() const
+	{
+		return VariantId;
+	}
+
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	bool GetVariantData(FLibInventoryItemVariantData& OutVariantData) const;
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
 	TObjectPtr<ULibInventoryItemDefinition> Definition = nullptr;
+
+	/** Row name in Definition's VariantDataTable. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+	FName VariantId = NAME_None;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
 	FGuid InstanceId;

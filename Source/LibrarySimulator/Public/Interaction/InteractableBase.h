@@ -12,6 +12,7 @@
 
 class ULibInteractionBoxComponent;
 class APlayerCharacter;
+class APickableItemBase;
 class USceneComponent;
 
 UCLASS(Abstract, Blueprintable)
@@ -36,6 +37,17 @@ public:
     );
 
     UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interaction")
+    bool HandleInteraction(
+        const FInteractionContext& Context,
+        const FInteractionOption& Option
+    );
+
+    virtual bool HandleInteraction_Implementation(
+        const FInteractionContext& Context,
+        const FInteractionOption& Option
+    );
+
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interaction")
     bool CanInteract(const APlayerCharacter* InteractingCharacter) const;
 
     virtual bool CanInteract_Implementation(
@@ -48,6 +60,9 @@ public:
     virtual void Interact_Implementation(
         APlayerCharacter* InteractingCharacter
     );
+
+    /** Attach a successfully used held item to the aimed receiver hold point. */
+    bool TryAttachHeldItemToReceiver(const FInteractionContext& Context);
 
     UFUNCTION(BlueprintPure, Category = "Interaction")
     FGameplayTag GetObjectTag() const { return ObjectTag; }
@@ -68,6 +83,24 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
     TArray<ELibraryPlayerRole> AllowedRoles;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
+    bool bAttachHeldItemToReceiverHoldPoint = false;
+
+    /** Add one or more scene components as possible receiver hold points. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
+    TArray<TObjectPtr<USceneComponent>> ReceiverHoldPoints;
+
+    /** Maximum distance from the player's aim ray for a hold point to be selected. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver",
+        meta = (ClampMin = "0.0"))
+    float ReceiverHoldPointAimRadius = 100.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
+    FVector ReceiverHoldPointLocationOffset = FVector::ZeroVector;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
+    FRotator ReceiverHoldPointRotationOffset = FRotator::ZeroRotator;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
     TObjectPtr<USceneComponent> SceneRoot;

@@ -8,6 +8,7 @@
 #include "Components/SceneComponent.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractionComponent.h"
+#include "Inventory/LibInventoryComponent.h"
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
 #include "Logging/LibraryLogCategories.h"
@@ -207,9 +208,7 @@ bool APickableItemBase::QueryInteraction_Implementation(const FInteractionContex
 
 	OutOption.InteractionType = ELibraryInteractionType::PickUp;
 	OutOption.Subject = this;
-	OutOption.bAvailable =
-		Carry->GetHeldItem() == nullptr
-		&& CanBePickedUp(Character);
+	OutOption.bAvailable = CanBePickedUp(Character);
 	
 	if (OutOption.bAvailable)
 	{
@@ -253,8 +252,46 @@ bool APickableItemBase::HandleInteraction_Implementation(const FInteractionConte
 	}
 	if (Option.InteractionType == ELibraryInteractionType::PickUp)
 	{
-		return CanBePickedUp(Character)
-			&& BeginCarry(Character->GetHoldPoint());
+		if (!CanBePickedUp(Character))
+		{
+			return false;
+		}
+
+		if (bAutoStoreOnPickup)
+		{
+			ULibInventoryComponent* Inventory = Character->GetInventoryComponent();
+			int32 StoredCell = INDEX_NONE;
+			EInventorySlot StoredSlot = EInventorySlot::None;
+			FText StoreFailure;
+			if (IsValid(Inventory)
+				&& Inventory->TryAddItemToAnyAllowedSlot(
+					InventoryItemDefinition,
+					ItemVariantId,
+					StoredCell,
+					StoredSlot,
+					StoreFailure))
+			{
+				UE_LOG(LogLibraryInventory, Log,
+					TEXT("%s auto-stored pickup %s in %s cell %d."),
+					*GetNameSafe(Character), *GetNameSafe(this),
+					*UEnum::GetValueAsString(StoredSlot), StoredCell);
+				return Destroy();
+			}
+			UE_LOG(LogLibraryInventory, Log,
+				TEXT("%s could not auto-store %s; it will be picked up. Reason: %s"),
+				*GetNameSafe(Character), *GetNameSafe(this),
+				*StoreFailure.ToString());
+		}
+
+		if (AActor* HeldActor = Character->GetCarryComponent()->GetHeldItem())
+		{
+			APickableItemBase* HeldPickup = Cast<APickableItemBase>(HeldActor);
+			if (!IsValid(HeldPickup) || !HeldPickup->DropFromHands())
+			{
+				return false;
+			}
+		}
+		return BeginCarry(Character->GetHoldPoint());
 	}
 
 	if (Option.InteractionType == ELibraryInteractionType::Drop)
@@ -431,6 +468,38 @@ bool APickableItemBase::ConsumeIntoInventory()
 	return Destroy();
 }
 
+bool APickableItemBase::CompleteSuccessfulUse()
+{
+	if (!bReturnToInventoryAfterUse)
+	{
+		UE_LOG(LogLibraryInteraction, Log,
+			TEXT("%s was used successfully and remains held (return-to-inventory disabled)."),
+			*GetNameSafe(this));
+		return true;
+	}
+
+	APlayerCharacter* Character = IsValid(CarryTarget)
+		? Cast<APlayerCharacter>(CarryTarget->GetOwner())
+		: nullptr;
+	ULibInventoryComponent* Inventory = IsValid(Character)
+		? Character->GetInventoryComponent()
+		: nullptr;
+	int32 CellIndex = INDEX_NONE;
+	EInventorySlot Slot = EInventorySlot::None;
+	FText FailureReason;
+	if (!IsValid(Inventory)
+		|| !Inventory->TryAddItemToAnyAllowedSlot(
+			InventoryItemDefinition, ItemVariantId, CellIndex, Slot, FailureReason))
+	{
+		UE_LOG(LogLibraryInventory, Warning,
+			TEXT("%s was used successfully but could not return to inventory; it stays held. Reason: %s"),
+			*GetNameSafe(this), *FailureReason.ToString());
+		return false;
+	}
+
+	return ConsumeIntoInventory();
+}
+
 void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 {
 	if (!HasAuthority())
@@ -451,13 +520,32 @@ void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 		return;
 	}
 
+	// If the path from the item to the hold point is clear, snap it there.
+	// If something blocks the path, keep the existing swept movement so the
+	// carried item cannot pass through that obstacle.
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CarryPathCheck), false);
+	TraceParams.AddIgnoredActor(this);
+	TraceParams.AddIgnoredActor(GetOwner());
+
+	FHitResult PathHit;
+	const bool bPathBlocked = GetWorld()->LineTraceSingleByChannel(
+		PathHit,
+		ObjectMesh->GetComponentLocation(),
+		DesiredTransform.GetLocation(),
+		ECC_Visibility,
+		TraceParams
+	);
+
+	const bool bCanSnapToHoldPoint = !bPathBlocked;
 	FHitResult Hit;
 	ObjectMesh->SetWorldLocationAndRotation(
 		DesiredTransform.GetLocation(),
 		DesiredTransform.GetRotation(),
-		true,
+		!bCanSnapToHoldPoint,
 		&Hit,
-		ETeleportType::None
+		bCanSnapToHoldPoint
+			? ETeleportType::TeleportPhysics
+			: ETeleportType::None
 	);
 
 	const FTransform ActorTransform =
@@ -469,6 +557,56 @@ void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 		nullptr,
 		ETeleportType::TeleportPhysics
 	);
+}
+
+bool APickableItemBase::AttachToReceiverPoint(
+	USceneComponent* ReceiverHoldPoint,
+	const FVector& LocationOffset,
+	const FRotator& RotationOffset,
+	AActor* Receiver)
+{
+	if (!HasAuthority()
+		|| !IsValid(ReceiverHoldPoint)
+		|| !IsValid(Receiver)
+		|| !IsValid(CarryTarget))
+	{
+		return false;
+	}
+
+	APlayerCharacter* Character =
+		Cast<APlayerCharacter>(CarryTarget->GetOwner());
+	UPrimitiveComponent* ObjectPrimitive =
+		Cast<UPrimitiveComponent>(ObjectMesh);
+	if (!IsValid(Character)
+		|| !IsValid(ObjectPrimitive)
+		|| !IsValid(Character->GetCarryComponent())
+		|| Character->GetCarryComponent()->GetHeldItem() != this)
+	{
+		return false;
+	}
+
+	Character->GetCarryComponent()->ClearHeldItem(this);
+	CarryTarget = nullptr;
+	SetOwner(Receiver);
+	bDroppedPhysicsActive = false;
+	TimeBelowSettleSpeed = 0.0f;
+
+	ObjectPrimitive->SetSimulatePhysics(false);
+	ObjectPrimitive->SetEnableGravity(false);
+	ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	AttachToComponent(
+		ReceiverHoldPoint,
+		FAttachmentTransformRules::SnapToTargetNotIncludingScale
+	);
+	SetActorRelativeLocation(LocationOffset);
+	SetActorRelativeRotation(RotationOffset);
+
+	UE_LOG(LogLibraryInteraction, Log,
+		TEXT("%s attached to receiver %s at hold point %s."),
+		*GetNameSafe(this), *GetNameSafe(Receiver),
+		*GetNameSafe(ReceiverHoldPoint));
+	return true;
 }
 
 bool APickableItemBase::DropFromHands()

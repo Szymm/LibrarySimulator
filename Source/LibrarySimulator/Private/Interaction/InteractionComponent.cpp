@@ -3,8 +3,10 @@
 #include "Interaction/InteractionComponent.h"
 
 #include "GameFramework/Pawn.h"
+#include "Interaction/CarryComponent.h"
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionProvider.h"
+#include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
 
 UInteractionComponent::UInteractionComponent()
@@ -68,6 +70,16 @@ FInteractionContext UInteractionComponent::BuildContext(
     FInteractionContext Context;
     Context.Instigator = Cast<APawn>(GetOwner());
     Context.Target = Provider;
+
+    if (const APawn* InstigatorPawn = Context.Instigator)
+    {
+        if (const UCarryComponent* CarryComponent =
+            InstigatorPawn->FindComponentByClass<UCarryComponent>())
+        {
+            Context.HeldItem = Cast<APickableItemBase>(
+                CarryComponent->GetHeldItem());
+        }
+    }
 
     if (!IsValid(GetOwner()) || !IsValid(Provider))
     {
@@ -350,6 +362,14 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
 
     const FInteractionContext Context = BuildContext(Provider);
 
+    if (Context.DistanceToTarget > InteractionRange)
+    {
+        UE_LOG(LogLibraryInteraction, Warning,
+            TEXT("Server rejected interaction on %s: target is out of range (%.1f > %.1f)."),
+            *GetNameSafe(Provider), Context.DistanceToTarget, InteractionRange);
+        return;
+    }
+
     FInteractionOption ServerOption;
     const bool bHasOption =
         IInteractionProvider::Execute_QueryInteraction(
@@ -407,6 +427,8 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
 
     if (bHandled)
     {
+        Provider->TryAttachHeldItemToReceiver(Context);
+        ClientRefreshInteraction();
         UE_LOG(
             LogLibraryInteraction,
             Log,
@@ -425,4 +447,9 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
             *GetNameSafe(Provider)
         );
     }
+}
+
+void UInteractionComponent::ClientRefreshInteraction_Implementation()
+{
+	RefreshInteraction();
 }

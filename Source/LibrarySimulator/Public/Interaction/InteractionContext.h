@@ -10,6 +10,7 @@
 class AActor;
 class AInteractableBase;
 class APawn;
+class APickableItemBase;
 
 USTRUCT(BlueprintType)
 struct FInteractionContext
@@ -21,6 +22,10 @@ struct FInteractionContext
 
     UPROPERTY(BlueprintReadOnly, Category = "Interaction")
     TObjectPtr<AInteractableBase> Target = nullptr;
+
+    /** Pickup currently held by the instigator, if any. */
+    UPROPERTY(BlueprintReadOnly, Category = "Interaction")
+    TObjectPtr<APickableItemBase> HeldItem = nullptr;
 
     UPROPERTY(BlueprintReadOnly, Category = "Interaction")
     FGameplayTagContainer TargetTags;

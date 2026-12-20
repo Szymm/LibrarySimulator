@@ -40,6 +40,12 @@ public:
 	) const;
 	
 	bool BeginCarry(USceneComponent* HoldPoint);
+	bool AttachToReceiverPoint(
+		USceneComponent* ReceiverHoldPoint,
+		const FVector& LocationOffset,
+		const FRotator& RotationOffset,
+		AActor* Receiver
+	);
 	void UpdateCarryTransform(const FTransform& DesiredTransform);
     bool DropFromHands();
 	bool DropToWorld(const FVector& InitialVelocity);
@@ -47,17 +53,31 @@ public:
 		const ULibInventoryItemInstance* ItemInstance);
 	bool ConsumeIntoInventory();
 
+	UFUNCTION(BlueprintPure, Category = "Pickup|Inventory")
+	bool ShouldAutoStoreOnPickup() const { return bAutoStoreOnPickup; }
+
+	UFUNCTION(BlueprintCallable, Category = "Pickup|Interaction")
+	bool CompleteSuccessfulUse();
+
+	UFUNCTION(BlueprintPure, Category = "Pickup|Inventory")
 	ULibInventoryItemDefinition* GetInventoryItemDefinition() const
 	{
 		return InventoryItemDefinition;
 	}
 
+	UFUNCTION(BlueprintPure, Category = "Pickup|Inventory")
 	FName GetItemVariantId() const
 	{
 		return ItemVariantId;
 	}
 	
 protected:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Inventory")
+	bool bAutoStoreOnPickup = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Interaction")
+	bool bReturnToInventoryAfterUse = true;
+
 	/** Offset from CarryTarget, expressed in the target component's local space. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Carry")
 	FVector CarryLocationOffset = FVector::ZeroVector;

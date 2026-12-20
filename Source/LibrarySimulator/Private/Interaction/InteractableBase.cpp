@@ -4,7 +4,10 @@
 
 #include "Character/PlayerCharacter.h"
 #include "Components/SceneComponent.h"
+#include "GameFramework/Pawn.h"
 #include "Interaction/LibInteractionCollisionComponent.h"
+#include "Interaction/PickableItemBase.h"
+#include "Logging/LibraryLogCategories.h"
 
 AInteractableBase::AInteractableBase()
 {
@@ -51,6 +54,15 @@ bool AInteractableBase::QueryInteraction_Implementation(
 	return false;
 }
 
+bool AInteractableBase::HandleInteraction_Implementation(
+	const FInteractionContext& Context,
+	const FInteractionOption& Option)
+{
+	// The base target intentionally performs no action. Concrete receivers
+	// decide what the single context-appropriate option does.
+	return false;
+}
+
 bool AInteractableBase::CanInteract_Implementation(
 	const APlayerCharacter* InteractingCharacter) const
 {
@@ -68,4 +80,73 @@ void AInteractableBase::Interact_Implementation(
 {
 	// Base class has no action behavior.
 	// Specific behavior belongs in a child class or Blueprint override.
+}
+
+bool AInteractableBase::TryAttachHeldItemToReceiver(
+	const FInteractionContext& Context)
+{
+	if (!bAttachHeldItemToReceiverHoldPoint || !IsValid(Context.HeldItem))
+	{
+		return false;
+	}
+
+	if (ReceiverHoldPoints.IsEmpty())
+	{
+		UE_LOG(LogLibraryInteraction, Warning,
+			TEXT("%s is configured to attach held items but has no receiver hold points."),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	const APawn* InstigatorActor = Context.Instigator;
+	if (!IsValid(InstigatorActor))
+	{
+		return false;
+	}
+
+	const FVector ViewLocation = InstigatorActor->GetPawnViewLocation();
+	const FVector ViewDirection =
+		InstigatorActor->GetBaseAimRotation().Vector().GetSafeNormal();
+	const float AimRadiusSquared =
+		FMath::Square(ReceiverHoldPointAimRadius);
+
+	USceneComponent* BestHoldPoint = nullptr;
+	float BestAimDistanceSquared = AimRadiusSquared;
+	for (USceneComponent* HoldPoint : ReceiverHoldPoints)
+	{
+		if (!IsValid(HoldPoint))
+		{
+			continue;
+		}
+
+		const FVector PointLocation = HoldPoint->GetComponentLocation();
+		const float DistanceAlongAim = FVector::DotProduct(
+			PointLocation - ViewLocation,
+			ViewDirection);
+		if (DistanceAlongAim < 0.0f)
+		{
+			continue;
+		}
+
+		const FVector ClosestAimPoint =
+			ViewLocation + ViewDirection * DistanceAlongAim;
+		const float AimDistanceSquared =
+			FVector::DistSquared(PointLocation, ClosestAimPoint);
+		if (AimDistanceSquared <= BestAimDistanceSquared)
+		{
+			BestAimDistanceSquared = AimDistanceSquared;
+			BestHoldPoint = HoldPoint;
+		}
+	}
+
+	if (!IsValid(BestHoldPoint))
+	{
+		return false;
+	}
+
+	return Context.HeldItem->AttachToReceiverPoint(
+		BestHoldPoint,
+		ReceiverHoldPointLocationOffset,
+		ReceiverHoldPointRotationOffset,
+		this);
 }

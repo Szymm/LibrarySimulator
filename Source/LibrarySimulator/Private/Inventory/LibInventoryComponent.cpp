@@ -279,6 +279,50 @@ bool ULibInventoryComponent::TryAddItem(
     return true;
 }
 
+bool ULibInventoryComponent::TryAddItemToAnyAllowedSlot(
+	ULibInventoryItemDefinition* Definition,
+	FName VariantId,
+	int32& OutCellIndex,
+	EInventorySlot& OutSlot,
+	FText& OutFailureReason)
+{
+	OutCellIndex = INDEX_NONE;
+	OutSlot = EInventorySlot::None;
+	if (!IsValid(Definition) || !Definition->bCanBeStoredInInventory
+		|| !IsValid(Container) || !GetOwner() || !GetOwner()->HasAuthority())
+	{
+		OutFailureReason = FText::FromString(TEXT("Item cannot be stored or inventory is unavailable."));
+		return false;
+	}
+	ULibInventoryItemInstance* NewItem = NewObject<ULibInventoryItemInstance>(Container);
+	if (!IsValid(NewItem))
+	{
+		OutFailureReason = FText::FromString(TEXT("Could not create inventory item instance."));
+		return false;
+	}
+	NewItem->Initialize(Definition, VariantId);
+	FText LastReason = FText::FromString(TEXT("No compatible inventory slot has space."));
+	for (const FLibInventorySlot& SlotData : Container->GetSlots())
+	{
+		const EInventorySlot Slot = SlotData.Setup.Slot;
+		if (!Definition->AllowedSlots.IsEmpty()
+			&& !Definition->AllowedSlots.Contains(Slot))
+		{
+			continue;
+		}
+		int32 AddedIndex = INDEX_NONE;
+		if (Container->TryAddItem(NewItem, Slot, AddedIndex, LastReason))
+		{
+			OutSlot = Slot;
+			OutCellIndex = AddedIndex;
+			OutFailureReason = FText::GetEmpty();
+			return true;
+		}
+	}
+	OutFailureReason = LastReason;
+	return false;
+}
+
 bool ULibInventoryComponent::TryRemoveItem(
     EInventorySlot Slot,
     int32 CellIndex,
@@ -488,7 +532,7 @@ bool ULibInventoryComponent::TryHoldItemInHands(
 	{
 		OutFailureReason = FText::FromString(
 			TEXT("Hold requires an authoritative player, initialized inventory, carry component, and hold point."));
-		UE_LOG(LogLibraryInventory, Warning,
+		UE_LOG(LogLibraryInventory, Error,
 			TEXT("%s cannot hold slot %s cell %d: player or required component is invalid."),
 			*GetNameSafe(GetOwner()),
 			*UEnum::GetValueAsString(Slot),
@@ -501,7 +545,7 @@ bool ULibInventoryComponent::TryHoldItemInHands(
 	{
 		OutFailureReason = FText::FromString(
 			TEXT("The selected inventory cell is empty or invalid."));
-		UE_LOG(LogLibraryInventory, Warning,
+		UE_LOG(LogLibraryInventory, Error,
 			TEXT("%s cannot hold slot %s cell %d: selected cell is empty or invalid."),
 			*GetNameSafe(Character),
 			*UEnum::GetValueAsString(Slot),

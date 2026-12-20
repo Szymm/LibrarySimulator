@@ -73,6 +73,9 @@ protected:
         ELibraryInteractionType RequestedAction,
         AActor* RequestedSubject
     );
+
+    UFUNCTION(Client, Reliable)
+    void ClientRefreshInteraction();
     
 private:
     bool bWasWithinInteractionRange = false;

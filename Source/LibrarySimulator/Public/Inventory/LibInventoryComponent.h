@@ -31,6 +31,14 @@ public:
         FText& OutFailureReason
     );
 
+    bool TryAddItemToAnyAllowedSlot(
+        ULibInventoryItemDefinition* Definition,
+        FName VariantId,
+        int32& OutCellIndex,
+        EInventorySlot& OutSlot,
+        FText& OutFailureReason
+    );
+
     UFUNCTION(BlueprintCallable, Category = "Inventory")
     bool TryRemoveItem(
         EInventorySlot Slot,

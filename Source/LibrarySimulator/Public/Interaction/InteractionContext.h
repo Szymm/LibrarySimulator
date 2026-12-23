@@ -49,6 +49,10 @@ struct FInteractionOption
     UPROPERTY(BlueprintReadWrite, Category = "Interaction")
     bool bAvailable = false;
 
+    /** True when a successful interaction uses the currently held item. */
+    UPROPERTY(BlueprintReadWrite, Category = "Interaction")
+    bool bUsesHeldItem = false;
+
     /** Optional reason shown when bAvailable is false. */
     UPROPERTY(BlueprintReadWrite, Category = "Interaction")
     FText FeedbackMessage;

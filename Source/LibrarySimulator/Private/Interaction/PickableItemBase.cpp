@@ -4,10 +4,13 @@
 #include "Interaction/PickableItemBase.h"
 
 #include "Character/PlayerCharacter.h"
+#include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/OverlapResult.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractionComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Inventory/LibInventoryComponent.h"
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
@@ -18,6 +21,7 @@ APickableItemBase::APickableItemBase()
 	PrimaryActorTick.bCanEverTick = true;
 	SetReplicates(true);
 	SetReplicateMovement(true);
+	bCanReceiveHeldItems = false;
 }
 
 void APickableItemBase::BeginPlay()
@@ -52,6 +56,20 @@ FTransform APickableItemBase::GetDesiredCarryTransform() const
 	);
 }
 
+FTransform APickableItemBase::GetDesiredReceiverPreviewTransform() const
+{
+	if (!IsValid(ReceiverPreviewMesh)
+		|| ReceiverPreviewSocketName.IsNone()
+		|| !ReceiverPreviewMesh->DoesSocketExist(ReceiverPreviewSocketName))
+	{
+		return GetDesiredCarryTransform();
+	}
+
+	return ReceiverPreviewMesh->GetSocketTransform(
+		ReceiverPreviewSocketName,
+		RTS_World);
+}
+
 void APickableItemBase::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -63,6 +81,18 @@ void APickableItemBase::Tick(float DeltaSeconds)
 
 	if (IsValid(CarryTarget))
 	{
+		if (bReceiverHoldPreviewActive)
+		{
+			if (IsValid(ReceiverPreviewMesh)
+				&& ReceiverPreviewMesh->DoesSocketExist(ReceiverPreviewSocketName))
+			{
+				UpdateCarryTransform(GetDesiredReceiverPreviewTransform());
+				return;
+			}
+
+			EndReceiverHoldPreview();
+		}
+
 		const FTransform DesiredCarryTransform = GetDesiredCarryTransform();
 		const float DistanceToHoldPoint = FVector::Distance(
 			ObjectMesh->GetComponentLocation(),
@@ -257,7 +287,7 @@ bool APickableItemBase::HandleInteraction_Implementation(const FInteractionConte
 			return false;
 		}
 
-		if (bAutoStoreOnPickup)
+		if (ShouldAutoStoreOnPickup())
 		{
 			ULibInventoryComponent* Inventory = Character->GetInventoryComponent();
 			int32 StoredCell = INDEX_NONE;
@@ -470,6 +500,8 @@ bool APickableItemBase::ConsumeIntoInventory()
 
 bool APickableItemBase::CompleteSuccessfulUse()
 {
+	EndReceiverHoldPreview();
+
 	if (!bReturnToInventoryAfterUse)
 	{
 		UE_LOG(LogLibraryInteraction, Log,
@@ -520,54 +552,57 @@ void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 		return;
 	}
 
-	// If the path from the item to the hold point is clear, snap it there.
-	// If something blocks the path, keep the existing swept movement so the
-	// carried item cannot pass through that obstacle.
-	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CarryPathCheck), false);
-	TraceParams.AddIgnoredActor(this);
-	TraceParams.AddIgnoredActor(GetOwner());
+	// Check whether the item's collision shape fits at the hold point. If that
+	// destination is clear, teleport there even if the path from the old item
+	// location crosses an obstacle. If the destination is blocked, keep the
+	// swept movement so the item remains blocked by that obstacle.
+	FComponentQueryParams OverlapParams(
+		SCENE_QUERY_STAT(CarryDestinationCheck), nullptr);
+	OverlapParams.AddIgnoredActor(this);
+	OverlapParams.AddIgnoredActor(GetOwner());
 
-	FHitResult PathHit;
-	const bool bPathBlocked = GetWorld()->LineTraceSingleByChannel(
-		PathHit,
-		ObjectMesh->GetComponentLocation(),
-		DesiredTransform.GetLocation(),
-		ECC_Visibility,
-		TraceParams
-	);
-
-	const bool bCanSnapToHoldPoint = !bPathBlocked;
-	FHitResult Hit;
-	ObjectMesh->SetWorldLocationAndRotation(
+	TArray<FOverlapResult> DestinationOverlaps;
+	ObjectMesh->ComponentOverlapMulti(
+		DestinationOverlaps,
+		GetWorld(),
 		DesiredTransform.GetLocation(),
 		DesiredTransform.GetRotation(),
-		!bCanSnapToHoldPoint,
+		ObjectMesh->GetCollisionObjectType(),
+		OverlapParams
+	);
+
+	const bool bDestinationBlocked = DestinationOverlaps.ContainsByPredicate(
+		[](const FOverlapResult& Overlap)
+		{
+			return Overlap.bBlockingHit;
+		});
+	const bool bCanTeleportToHoldPoint = !bDestinationBlocked;
+	// DesiredTransform describes the mesh. Keep its authored relative transform
+	// fixed and move the actor root to the matching world transform. Deriving
+	// from ObjectMesh->GetRelativeTransform() after SetWorldLocationAndRotation
+	// would use a relative transform that has already changed to reach the new
+	// world location, causing the actor origin/gizmo to drift during carry.
+	const FTransform ActorTransform =
+		DefaultObjectMeshRelativeTransform.Inverse() * DesiredTransform;
+	FHitResult Hit;
+	SetActorTransform(
+		ActorTransform,
+		!bCanTeleportToHoldPoint,
 		&Hit,
-		bCanSnapToHoldPoint
+		bCanTeleportToHoldPoint
 			? ETeleportType::TeleportPhysics
 			: ETeleportType::None
 	);
-
-	const FTransform ActorTransform =
-		ObjectMesh->GetRelativeTransform().Inverse()
-		* ObjectMesh->GetComponentTransform();
-	SetActorTransform(
-		ActorTransform,
-		false,
-		nullptr,
-		ETeleportType::TeleportPhysics
-	);
 }
 
-bool APickableItemBase::AttachToReceiverPoint(
-	USceneComponent* ReceiverHoldPoint,
-	const FVector& LocationOffset,
-	const FRotator& RotationOffset,
-	AActor* Receiver)
+bool APickableItemBase::BeginReceiverHoldPreview(
+	UStaticMeshComponent* ReceiverMesh,
+	FName SocketName)
 {
 	if (!HasAuthority()
-		|| !IsValid(ReceiverHoldPoint)
-		|| !IsValid(Receiver)
+		|| !IsValid(ReceiverMesh)
+		|| SocketName.IsNone()
+		|| !ReceiverMesh->DoesSocketExist(SocketName)
 		|| !IsValid(CarryTarget))
 	{
 		return false;
@@ -585,28 +620,50 @@ bool APickableItemBase::AttachToReceiverPoint(
 		return false;
 	}
 
-	Character->GetCarryComponent()->ClearHeldItem(this);
-	CarryTarget = nullptr;
-	SetOwner(Receiver);
-	bDroppedPhysicsActive = false;
-	TimeBelowSettleSpeed = 0.0f;
-
+	if (!AttachToComponent(
+			ReceiverMesh,
+			FAttachmentTransformRules::KeepWorldTransform,
+			SocketName))
+	{
+		return false;
+	}
 	ObjectPrimitive->SetSimulatePhysics(false);
 	ObjectPrimitive->SetEnableGravity(false);
 	ObjectPrimitive->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	AttachToComponent(
-		ReceiverHoldPoint,
-		FAttachmentTransformRules::SnapToTargetNotIncludingScale
-	);
-	SetActorRelativeLocation(LocationOffset);
-	SetActorRelativeRotation(RotationOffset);
+	ReceiverPreviewMesh = ReceiverMesh;
+	ReceiverPreviewSocketName = SocketName;
+	bReceiverHoldPreviewActive = true;
+	UpdateCarryTransform(GetDesiredReceiverPreviewTransform());
 
 	UE_LOG(LogLibraryInteraction, Log,
-		TEXT("%s attached to receiver %s at hold point %s."),
-		*GetNameSafe(this), *GetNameSafe(Receiver),
-		*GetNameSafe(ReceiverHoldPoint));
+		TEXT("%s is previewing at receiver socket %s on %s and remains held."),
+		*GetNameSafe(this),
+		*GetNameSafe(ReceiverMesh),
+		*SocketName.ToString());
 	return true;
+}
+
+void APickableItemBase::EndReceiverHoldPreview()
+{
+	if (!bReceiverHoldPreviewActive)
+	{
+		return;
+	}
+
+	bReceiverHoldPreviewActive = false;
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	ReceiverPreviewMesh = nullptr;
+	ReceiverPreviewSocketName = NAME_None;
+
+	if (IsValid(ObjectMesh) && IsValid(CarryTarget))
+	{
+		ObjectMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		UpdateCarryTransform(GetDesiredCarryTransform());
+	}
+
+	UE_LOG(LogLibraryInteraction, Log,
+		TEXT("%s left receiver hold-point preview and returned to its carry target."),
+		*GetNameSafe(this));
 }
 
 bool APickableItemBase::DropFromHands()

@@ -27,5 +27,16 @@ public class LibrarySimulator : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 		});
+
+		bool bWithLibraryImGuiDebug =
+			Target.Configuration != UnrealTargetConfiguration.Shipping
+			&& Target.Configuration != UnrealTargetConfiguration.Test;
+		PublicDefinitions.Add(
+			$"WITH_LIBRARY_IMGUI_DEBUG={(bWithLibraryImGuiDebug ? 1 : 0)}");
+
+		if (bWithLibraryImGuiDebug)
+		{
+			PrivateDependencyModuleNames.Add("ImGui");
+		}
 	}
 }

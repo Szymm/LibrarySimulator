@@ -8,6 +8,7 @@
 
 class ULibInventoryItemDefinition;
 class ULibInventoryItemInstance;
+class UStaticMeshComponent;
 /**
  * 
  */
@@ -40,12 +41,12 @@ public:
 	) const;
 	
 	bool BeginCarry(USceneComponent* HoldPoint);
-	bool AttachToReceiverPoint(
-		USceneComponent* ReceiverHoldPoint,
-		const FVector& LocationOffset,
-		const FRotator& RotationOffset,
-		AActor* Receiver
+	bool BeginReceiverHoldPreview(
+		UStaticMeshComponent* ReceiverMesh,
+		FName SocketName
 	);
+	void EndReceiverHoldPreview();
+	bool IsInReceiverHoldPreview() const { return bReceiverHoldPreviewActive; }
 	void UpdateCarryTransform(const FTransform& DesiredTransform);
     bool DropFromHands();
 	bool DropToWorld(const FVector& InitialVelocity);
@@ -87,6 +88,7 @@ protected:
 	FRotator CarryRotationOffset = FRotator::ZeroRotator;
 
 	FTransform GetDesiredCarryTransform() const;
+	FTransform GetDesiredReceiverPreviewTransform() const;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
 	TObjectPtr<ULibInventoryItemDefinition> InventoryItemDefinition = nullptr;
@@ -114,6 +116,11 @@ protected:
 	UPROPERTY()
 	TObjectPtr<USceneComponent> 
 	CarryTarget = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> ReceiverPreviewMesh = nullptr;
+	FName ReceiverPreviewSocketName = NAME_None;
+	bool bReceiverHoldPreviewActive = false;
 
 	bool bDroppedPhysicsActive = false;
 	float TimeBelowSettleSpeed = 0.0f;

@@ -9,6 +9,7 @@
 
 class AActor;
 class AInteractableBase;
+class APickableItemBase;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(
     FOnInteractionChanged,
@@ -36,6 +37,9 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Interaction")
     FInteractionOption GetCurrentOption() const { return CurrentOption; }
+
+    UFUNCTION(BlueprintPure, Category = "Interaction")
+    AInteractableBase* GetLookedAtTarget() const { return LookedAtTarget.Get(); }
 
     UFUNCTION(BlueprintCallable, Category = "Interaction")
     void RequestCurrentInteraction();
@@ -78,5 +82,21 @@ protected:
     void ClientRefreshInteraction();
     
 private:
+    void UpdateReceiverHoldPreview();
+
+    UFUNCTION(Server, Reliable)
+    void ServerSetReceiverHoldPreview(
+        AInteractableBase* Provider
+    );
+
     bool bWasWithinInteractionRange = false;
+
+    UPROPERTY()
+    TObjectPtr<AInteractableBase> LastPreviewProvider = nullptr;
+
+    UPROPERTY()
+    TObjectPtr<APickableItemBase> LastPreviewItem = nullptr;
+
+    UPROPERTY()
+    TObjectPtr<APickableItemBase> ServerPreviewItem = nullptr;
 };

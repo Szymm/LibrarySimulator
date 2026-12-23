@@ -8,6 +8,7 @@
 #include "Interaction/LibInteractionCollisionComponent.h"
 #include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
+#include "Components/StaticMeshComponent.h"
 
 AInteractableBase::AInteractableBase()
 {
@@ -82,71 +83,36 @@ void AInteractableBase::Interact_Implementation(
 	// Specific behavior belongs in a child class or Blueprint override.
 }
 
-bool AInteractableBase::TryAttachHeldItemToReceiver(
-	const FInteractionContext& Context)
+UStaticMeshComponent* AInteractableBase::FindReceiverHoldSocketComponent() const
 {
-	if (!bAttachHeldItemToReceiverHoldPoint || !IsValid(Context.HeldItem))
+	if (!bCanReceiveHeldItems || ReceiverHoldSocketName.IsNone())
 	{
-		return false;
+		return nullptr;
 	}
 
-	if (ReceiverHoldPoints.IsEmpty())
+	TArray<UStaticMeshComponent*> MeshComponents;
+	GetComponents<UStaticMeshComponent>(MeshComponents);
+	for (UStaticMeshComponent* MeshComponent : MeshComponents)
 	{
-		UE_LOG(LogLibraryInteraction, Warning,
-			TEXT("%s is configured to attach held items but has no receiver hold points."),
-			*GetNameSafe(this));
-		return false;
-	}
-
-	const APawn* InstigatorActor = Context.Instigator;
-	if (!IsValid(InstigatorActor))
-	{
-		return false;
-	}
-
-	const FVector ViewLocation = InstigatorActor->GetPawnViewLocation();
-	const FVector ViewDirection =
-		InstigatorActor->GetBaseAimRotation().Vector().GetSafeNormal();
-	const float AimRadiusSquared =
-		FMath::Square(ReceiverHoldPointAimRadius);
-
-	USceneComponent* BestHoldPoint = nullptr;
-	float BestAimDistanceSquared = AimRadiusSquared;
-	for (USceneComponent* HoldPoint : ReceiverHoldPoints)
-	{
-		if (!IsValid(HoldPoint))
+		if (IsValid(MeshComponent)
+			&& MeshComponent->DoesSocketExist(ReceiverHoldSocketName))
 		{
-			continue;
-		}
-
-		const FVector PointLocation = HoldPoint->GetComponentLocation();
-		const float DistanceAlongAim = FVector::DotProduct(
-			PointLocation - ViewLocation,
-			ViewDirection);
-		if (DistanceAlongAim < 0.0f)
-		{
-			continue;
-		}
-
-		const FVector ClosestAimPoint =
-			ViewLocation + ViewDirection * DistanceAlongAim;
-		const float AimDistanceSquared =
-			FVector::DistSquared(PointLocation, ClosestAimPoint);
-		if (AimDistanceSquared <= BestAimDistanceSquared)
-		{
-			BestAimDistanceSquared = AimDistanceSquared;
-			BestHoldPoint = HoldPoint;
+			return MeshComponent;
 		}
 	}
+	return nullptr;
+}
 
-	if (!IsValid(BestHoldPoint))
+bool AInteractableBase::SetHeldItemReceiverPreview(
+	const FInteractionContext& Context) const
+{
+	UStaticMeshComponent* ReceiverMesh = FindReceiverHoldSocketComponent();
+	if (!IsValid(Context.HeldItem) || !IsValid(ReceiverMesh))
 	{
 		return false;
 	}
 
-	return Context.HeldItem->AttachToReceiverPoint(
-		BestHoldPoint,
-		ReceiverHoldPointLocationOffset,
-		ReceiverHoldPointRotationOffset,
-		this);
+	return Context.HeldItem->BeginReceiverHoldPreview(
+		ReceiverMesh,
+		ReceiverHoldSocketName);
 }

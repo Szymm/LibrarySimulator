@@ -50,6 +50,7 @@ void UInteractionComponent::SetLookedAtTarget(
 
     if (!IsValid(LookedAtTarget))
     {
+        UpdateReceiverHoldPreview();
         return;
     }
 
@@ -62,6 +63,8 @@ void UInteractionComponent::SetLookedAtTarget(
     {
         RefreshInteraction();
     }
+
+    UpdateReceiverHoldPreview();
 }
 
 FInteractionContext UInteractionComponent::BuildContext(
@@ -143,6 +146,7 @@ void UInteractionComponent::RefreshInteraction()
             nullptr,
             CurrentOption
         );
+        UpdateReceiverHoldPreview();
         return;
     }
 
@@ -246,6 +250,102 @@ void UInteractionComponent::RefreshInteraction()
         LookedAtTarget,
         CurrentOption
     );
+    UpdateReceiverHoldPreview();
+}
+
+void UInteractionComponent::UpdateReceiverHoldPreview()
+{
+	APickableItemBase* HeldItem = nullptr;
+	if (const APawn* Instigator = Cast<APawn>(GetOwner()))
+	{
+		if (const UCarryComponent* CarryComponent =
+			Instigator->FindComponentByClass<UCarryComponent>())
+		{
+			HeldItem = Cast<APickableItemBase>(CarryComponent->GetHeldItem());
+		}
+	}
+
+	AInteractableBase* Provider = nullptr;
+	if (IsValid(LookedAtTarget)
+		&& IsValid(HeldItem)
+		&& bHasCurrentOption
+		&& CurrentOption.bAvailable
+		&& CurrentOption.bUsesHeldItem)
+	{
+		const FInteractionContext Context = BuildContext(LookedAtTarget);
+		if (Context.DistanceToTarget <= InteractionRange)
+		{
+			if (IsValid(LookedAtTarget->FindReceiverHoldSocketComponent()))
+			{
+				Provider = LookedAtTarget;
+			}
+		}
+	}
+
+	if (LastPreviewProvider == Provider && LastPreviewItem == HeldItem)
+	{
+		return;
+	}
+
+	LastPreviewProvider = Provider;
+	LastPreviewItem = HeldItem;
+	ServerSetReceiverHoldPreview(Provider);
+}
+
+void UInteractionComponent::ServerSetReceiverHoldPreview_Implementation(
+	AInteractableBase* Provider)
+{
+	const auto ClearServerPreview = [this]()
+	{
+		if (IsValid(ServerPreviewItem))
+		{
+			ServerPreviewItem->EndReceiverHoldPreview();
+		}
+		ServerPreviewItem = nullptr;
+	};
+
+	if (!IsValid(Provider))
+	{
+		ClearServerPreview();
+		return;
+	}
+
+	const FInteractionContext Context = BuildContext(Provider);
+	if (Context.DistanceToTarget > InteractionRange)
+	{
+		ClearServerPreview();
+		return;
+	}
+
+	FInteractionOption ServerOption;
+	const bool bHasOption =
+		IInteractionProvider::Execute_QueryInteraction(
+			Provider,
+			Context,
+			ServerOption);
+	if (!bHasOption
+		|| !ServerOption.bAvailable
+		|| !ServerOption.bUsesHeldItem
+		|| !IsValid(Context.HeldItem)
+		|| !IsValid(Provider->FindReceiverHoldSocketComponent()))
+	{
+		ClearServerPreview();
+		return;
+	}
+
+	if (ServerPreviewItem != Context.HeldItem)
+	{
+		ClearServerPreview();
+	}
+
+	if (Provider->SetHeldItemReceiverPreview(Context))
+	{
+		ServerPreviewItem = Context.HeldItem;
+	}
+	else
+	{
+		ClearServerPreview();
+	}
 }
 
 void UInteractionComponent::RequestCurrentInteraction()
@@ -427,7 +527,10 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
 
     if (bHandled)
     {
-        Provider->TryAttachHeldItemToReceiver(Context);
+        if (ServerOption.bUsesHeldItem && IsValid(Context.HeldItem))
+        {
+            Context.HeldItem->CompleteSuccessfulUse();
+        }
         ClientRefreshInteraction();
         UE_LOG(
             LogLibraryInteraction,
@@ -451,5 +554,7 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
 
 void UInteractionComponent::ClientRefreshInteraction_Implementation()
 {
+	LastPreviewProvider = nullptr;
+	LastPreviewItem = nullptr;
 	RefreshInteraction();
 }

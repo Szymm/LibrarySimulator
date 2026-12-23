@@ -14,6 +14,7 @@ class ULibInteractionBoxComponent;
 class APlayerCharacter;
 class APickableItemBase;
 class USceneComponent;
+class UStaticMeshComponent;
 
 UCLASS(Abstract, Blueprintable)
 class LIBRARYSIMULATOR_API AInteractableBase
@@ -61,8 +62,11 @@ public:
         APlayerCharacter* InteractingCharacter
     );
 
-    /** Attach a successfully used held item to the aimed receiver hold point. */
-    bool TryAttachHeldItemToReceiver(const FInteractionContext& Context);
+    UStaticMeshComponent* FindReceiverHoldSocketComponent() const;
+
+    bool SetHeldItemReceiverPreview(
+        const FInteractionContext& Context
+    ) const;
 
     UFUNCTION(BlueprintPure, Category = "Interaction")
     FGameplayTag GetObjectTag() const { return ObjectTag; }
@@ -71,6 +75,10 @@ public:
     FText GetObjectPrompt() const { return ObjectPrompt; }
 
 protected:
+    /** Set false by APickableItemBase; receiver settings then disappear in its Blueprints. */
+    UPROPERTY()
+    bool bCanReceiveHeldItems = true;
+
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
     FGameplayTag ObjectTag;
 
@@ -84,23 +92,10 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
     TArray<ELibraryPlayerRole> AllowedRoles;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
-    bool bAttachHeldItemToReceiverHoldPoint = false;
-
-    /** Add one or more scene components as possible receiver hold points. */
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
-    TArray<TObjectPtr<USceneComponent>> ReceiverHoldPoints;
-
-    /** Maximum distance from the player's aim ray for a hold point to be selected. */
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver",
-        meta = (ClampMin = "0.0"))
-    float ReceiverHoldPointAimRadius = 100.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
-    FVector ReceiverHoldPointLocationOffset = FVector::ZeroVector;
-
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction|Receiver")
-    FRotator ReceiverHoldPointRotationOffset = FRotator::ZeroRotator;
+    /** Empty disables held-item receiver preview. Searched across this actor's static mesh components. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction|Receiver",
+        meta = (EditCondition = "bCanReceiveHeldItems", EditConditionHides))
+    FName ReceiverHoldSocketName = NAME_None;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
     TObjectPtr<USceneComponent> SceneRoot;

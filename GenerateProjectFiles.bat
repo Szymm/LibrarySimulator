@@ -6,7 +6,7 @@ REM Place this BAT file next to LibrarySimulator.uproject.
 
 set "PROJECT_DIR=%~dp0"
 set "PROJECT_FILE=%PROJECT_DIR%LibrarySimulator.uproject"
-set "ENGINE_ROOT=C:\Users\User\Epic Games\UE_5.5"
+set "ENGINE_ROOT=C:\Users\User\Epic Games\UE_5.9"
 set "BUILD_SCRIPT=%ENGINE_ROOT%\Engine\Build\BatchFiles\Build.bat"
 
 echo.

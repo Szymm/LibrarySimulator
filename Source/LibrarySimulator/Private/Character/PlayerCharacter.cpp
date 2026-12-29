@@ -312,6 +312,17 @@ void APlayerCharacter::HandleInputAction(
         }
         break;
 
+    case EPlayerInputAction::Jump:
+        if (TriggerEvent == ETriggerEvent::Started)
+        {
+            Jump();
+        }
+        else if (TriggerEvent == ETriggerEvent::Completed || TriggerEvent == ETriggerEvent::Canceled)
+        {
+            StopJumping();
+        }
+        break;
+
     case EPlayerInputAction::Interact:
         if (TriggerEvent == ETriggerEvent::Started
             && InteractionComponent
@@ -412,6 +423,8 @@ void APlayerCharacter::OpenInventoryUI()
 	}
 
 	InventoryScreenWidget->AddToViewport(100);
+	SetSprinting(false);
+	StopJumping();
 	bIsInventoryOpen = true;
 
 	PlayerController->SetShowMouseCursor(true);

@@ -27,6 +27,10 @@ public class LibrarySimulator : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 		});
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "SkeletalMeshDescription", "AnimationCore" });
+		}
 
 		bool bWithLibraryImGuiDebug =
 			Target.Configuration != UnrealTargetConfiguration.Shipping

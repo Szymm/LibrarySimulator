@@ -58,10 +58,6 @@ void ABaseCharacter::PostInitializeComponents()
 
 	ApplyMovementConfiguration();
 
-	if (InitialBodyAnimation)
-	{
-		GetMesh()->PlayAnimation(InitialBodyAnimation, true);
-	}
 }
 
 void ABaseCharacter::InitializeAbilityActorInfo()

@@ -11,7 +11,6 @@
 class UBaseAttributeSet;
 class UAbilitySystemComponent;
 class UCharacterMovementDataAsset;
-class UAnimationAsset;
 
 UCLASS(Abstract, Blueprintable)
 class LIBRARYSIMULATOR_API ABaseCharacter : public ACharacter, public IAbilitySystemInterface
@@ -43,7 +42,4 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character|Configuration")
 	TObjectPtr<UCharacterMovementDataAsset> MovementData;
 
-	// Temporary pose source until the locomotion Animation Blueprint is connected.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Setup")
-	TObjectPtr<UAnimationAsset> InitialBodyAnimation;
 };

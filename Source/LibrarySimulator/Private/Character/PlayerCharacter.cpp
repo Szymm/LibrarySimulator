@@ -137,11 +137,6 @@ void APlayerCharacter::PostInitializeComponents()
 
     GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     FirstPersonMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    // Hide the lower body and head only on the local-view copy. The world
-    // mesh keeps every bone for other players and AI.
-    FirstPersonMesh->HideBoneByName(TEXT("thigh_l"), EPhysBodyOp::PBO_None);
-    FirstPersonMesh->HideBoneByName(TEXT("thigh_r"), EPhysBodyOp::PBO_None);
-    FirstPersonMesh->HideBoneByName(TEXT("neck_01"), EPhysBodyOp::PBO_None);
     GetCharacterMovement()->bOrientRotationToMovement = false;
 }
 

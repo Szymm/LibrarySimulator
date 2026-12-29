@@ -10,6 +10,11 @@
 class AActor;
 class AInteractableBase;
 class APickableItemBase;
+class ABookBase;
+class UStaticMesh;
+class UStaticMeshComponent;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(
     FOnInteractionChanged,
@@ -25,6 +30,8 @@ class LIBRARYSIMULATOR_API UInteractionComponent : public UActorComponent
 
 public:
     UInteractionComponent();
+    virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
     UFUNCTION(BlueprintCallable, Category = "Interaction")
     void SetLookedAtTarget(AInteractableBase* NewTarget);
@@ -83,6 +90,22 @@ protected:
     
 private:
     void UpdateReceiverHoldPreview();
+    void UpdateShelfFocus();
+    void UpdateLocalOutline();
+    void SetLocalOutline(const FVector& Center, const FVector& Extent, const FQuat& Rotation, bool bAllowed);
+    void HideLocalOutline();
+    TWeakObjectPtr<ABookBase> FocusedBook;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UStaticMeshComponent>> OutlineEdges;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> YellowOutline;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> RedOutline;
+    UPROPERTY()
+    TObjectPtr<UStaticMesh> OutlineCube;
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> OutlineMaterial;
 
     UFUNCTION(Server, Reliable)
     void ServerSetReceiverHoldPreview(
@@ -90,6 +113,7 @@ private:
     );
 
     bool bWasWithinInteractionRange = false;
+    float LastShelfRefreshTime = -1.f;
 
     UPROPERTY()
     TObjectPtr<AInteractableBase> LastPreviewProvider = nullptr;

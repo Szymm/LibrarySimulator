@@ -36,4 +36,8 @@ struct FLibInventoryItemVariantData : public FTableRowBase
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item")
 	FGameplayTagContainer VariantTags;
+
+	/** Number of horizontal shelf units occupied by this book variant. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Book", meta = (ClampMin = "1"))
+	int32 BookWidthUnits = 1;
 };

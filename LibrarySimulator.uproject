@@ -28,6 +28,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "ControlRig",
+			"Enabled": true
+		},
+		{
 			"Name": "ImGui",
 			"Enabled": true
 		}

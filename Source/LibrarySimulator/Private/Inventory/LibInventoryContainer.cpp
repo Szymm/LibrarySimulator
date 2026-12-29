@@ -4,7 +4,49 @@
 
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
+#include "Inventory/LibInventoryReplication.h"
 #include "Logging/LibraryLogCategories.h"
+
+void ULibInventoryContainer::MakeSnapshot(TArray<FLibRepInventorySlot>& OutSlots) const
+{
+    OutSlots.Reset();
+    for (const FLibInventorySlot& Slot : Slots)
+    {
+        FLibRepInventorySlot& RepSlot = OutSlots.AddDefaulted_GetRef();
+        RepSlot.Setup = Slot.Setup;
+        RepSlot.Cells.SetNum(Slot.Cells.Num());
+        for (int32 Index = 0; Index < Slot.Cells.Num(); ++Index)
+        {
+            if (const ULibInventoryItemInstance* Item = Slot.Cells[Index])
+            {
+                RepSlot.Cells[Index].Definition = Item->GetDefinition();
+                RepSlot.Cells[Index].VariantId = Item->GetVariantId();
+                RepSlot.Cells[Index].InstanceId = Item->GetInstanceId();
+            }
+        }
+    }
+}
+
+void ULibInventoryContainer::BuildReplica(const TArray<FLibRepInventorySlot>& RepSlots)
+{
+    Slots.Reset();
+    for (const FLibRepInventorySlot& RepSlot : RepSlots)
+    {
+        FLibInventorySlot& Slot = Slots.AddDefaulted_GetRef();
+        Slot.Setup = RepSlot.Setup;
+        Slot.Cells.SetNum(RepSlot.Cells.Num());
+        for (int32 Index = 0; Index < RepSlot.Cells.Num(); ++Index)
+        {
+            const FLibRepInventoryCell& Cell = RepSlot.Cells[Index];
+            if (Cell.Definition && Cell.InstanceId.IsValid())
+            {
+                ULibInventoryItemInstance* Item = NewObject<ULibInventoryItemInstance>(this);
+                Item->InitializeReplica(Cell.Definition, Cell.VariantId, Cell.InstanceId);
+                Slot.Cells[Index] = Item;
+            }
+        }
+    }
+}
 
 bool ULibInventoryContainer::InitializeFromDefaults(
     const ULibInventoryDefaultsDataAsset* Defaults,

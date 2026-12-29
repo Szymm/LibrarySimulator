@@ -6,6 +6,8 @@
 #include "AbilitySystemComponent.h"
 #include "Abilities/Attributes/BaseAttributeSet.h"
 #include "Character/CharacterMovementDataAsset.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 ABaseCharacter::ABaseCharacter()
@@ -14,6 +16,11 @@ ABaseCharacter::ABaseCharacter()
 
 	bReplicates = true;
 	ACharacter::SetReplicateMovement(true);
+
+	GetMesh()->SetCollisionProfileName(TEXT("NoCollision"));
+	GetMesh()->SetRelativeLocation(FVector(0, 0, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()));
+	GetMesh()->SetRelativeRotation(FRotator(0, -90, 0));
+	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
 
 	AbilitySystemComponent = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AbilitySystemComponent->SetIsReplicated(true);
@@ -50,6 +57,11 @@ void ABaseCharacter::PostInitializeComponents()
 	Super::PostInitializeComponents();
 
 	ApplyMovementConfiguration();
+
+	if (InitialBodyAnimation)
+	{
+		GetMesh()->PlayAnimation(InitialBodyAnimation, true);
+	}
 }
 
 void ABaseCharacter::InitializeAbilityActorInfo()

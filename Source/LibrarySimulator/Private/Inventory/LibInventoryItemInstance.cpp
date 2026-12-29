@@ -6,6 +6,15 @@
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Logging/LibraryLogCategories.h"
 
+void ULibInventoryItemInstance::InitializeReplica(
+    ULibInventoryItemDefinition* InDefinition, FName InVariantId,
+    const FGuid& InInstanceId)
+{
+    Definition = InDefinition;
+    VariantId = InVariantId;
+    InstanceId = InInstanceId;
+}
+
 void ULibInventoryItemInstance::Initialize(
     ULibInventoryItemDefinition* InDefinition,
     FName InVariantId)

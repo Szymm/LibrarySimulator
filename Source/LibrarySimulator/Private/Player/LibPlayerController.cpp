@@ -7,3 +7,9 @@
 ALibPlayerController::ALibPlayerController()
 {
 }
+
+void ALibPlayerController::ClientShowPlayerMessage_Implementation(const FText& Text,
+	ELibPlayerMessageType Type, float Duration)
+{
+	ULibPlayerMessages::ShowPlayerMessage(this, Text, Type, Duration);
+}

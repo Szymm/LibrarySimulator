@@ -63,6 +63,11 @@ public:
     );
 
     UStaticMeshComponent* FindReceiverHoldSocketComponent() const;
+    bool FindReceiverHoldSocket(
+        const FVector& ReferenceLocation,
+        UStaticMeshComponent*& OutMesh,
+        FName& OutSocketName
+    ) const;
 
     bool SetHeldItemReceiverPreview(
         const FInteractionContext& Context
@@ -92,10 +97,14 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
     TArray<ELibraryPlayerRole> AllowedRoles;
 
-    /** Empty disables held-item receiver preview. Searched across this actor's static mesh components. */
+    /** Receiver socket on the first face. Both names are searched on this actor's static meshes. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction|Receiver",
         meta = (EditCondition = "bCanReceiveHeldItems", EditConditionHides))
-    FName ReceiverHoldSocketName = NAME_None;
+    FName ReceiverHoldSocketName = TEXT("ReceiverHold_Front");
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction|Receiver",
+        meta = (EditCondition = "bCanReceiveHeldItems", EditConditionHides))
+    FName ReceiverHoldSocketNameOtherSide = TEXT("ReceiverHold_Back");
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
     TObjectPtr<USceneComponent> SceneRoot;

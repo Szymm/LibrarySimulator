@@ -9,6 +9,7 @@
 
 class ULibInventoryItemInstance;
 class ULibInventoryItemDefinition;
+struct FLibRepInventorySlot;
 
 
 USTRUCT(BlueprintType)
@@ -30,6 +31,9 @@ class LIBRARYSIMULATOR_API ULibInventoryContainer : public UObject
 	GENERATED_BODY()
 
 public:
+	// Presentation copies are local to the client and never used for server mutations.
+	void BuildReplica(const TArray<FLibRepInventorySlot>& RepSlots);
+	void MakeSnapshot(TArray<FLibRepInventorySlot>& OutSlots) const;
 	bool InitializeFromDefaults(
 		const ULibInventoryDefaultsDataAsset* Defaults,
 		FText& OutFailureReason);

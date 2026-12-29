@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "UI/LibPlayerMessages.h"
 #include "LibPlayerController.generated.h"
 
 UCLASS()
@@ -13,4 +14,7 @@ class LIBRARYSIMULATOR_API ALibPlayerController : public APlayerController
 
 public:
 	ALibPlayerController();
+
+	UFUNCTION(Client, Reliable)
+	void ClientShowPlayerMessage(const FText& Text, ELibPlayerMessageType Type, float Duration);
 };

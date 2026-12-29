@@ -34,6 +34,7 @@ public:
 
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	UFUNCTION()
@@ -53,6 +54,7 @@ protected:
 	void UpdateCarryPreviewPosition();
 	void UpdateCarryPlacementFeedback(ULibInventoryCellWidget* CellWidget);
 	void HandleCellCreated(ULibInventoryCellWidget* CellWidget);
+	void HandleInventoryViewChanged();
 	void HandleInventoryDragStarted(ULibInventoryCellWidget* CellWidget);
 	void HandleInventoryDragReleased(ULibInventoryCellWidget* CellWidget);
 	ULibInventoryCellWidget* FindCellUnderCursor();

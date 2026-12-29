@@ -20,6 +20,10 @@ public:
 		FName InVariantId = NAME_None
 	);
 
+	// Creates a local, read-only presentation copy of a server item.
+	void InitializeReplica(ULibInventoryItemDefinition* InDefinition,
+		FName InVariantId, const FGuid& InInstanceId);
+
 	UFUNCTION(BlueprintPure, Category = "Inventory")
 	ULibInventoryItemDefinition* GetDefinition() const
 	{

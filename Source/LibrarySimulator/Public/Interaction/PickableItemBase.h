@@ -22,6 +22,7 @@ public:
 	virtual void BeginPlay() override;
 	
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	
 	virtual bool QueryInteraction_Implementation(
 		const FInteractionContext& Context,
@@ -40,7 +41,7 @@ public:
 		APlayerCharacter* Character
 	) const;
 	
-	bool BeginCarry(USceneComponent* HoldPoint);
+	virtual bool BeginCarry(USceneComponent* HoldPoint);
 	bool BeginReceiverHoldPreview(
 		UStaticMeshComponent* ReceiverMesh,
 		FName SocketName
@@ -49,13 +50,16 @@ public:
 	bool IsInReceiverHoldPreview() const { return bReceiverHoldPreviewActive; }
 	void UpdateCarryTransform(const FTransform& DesiredTransform);
     bool DropFromHands();
-	bool DropToWorld(const FVector& InitialVelocity);
-	bool InitializeFromInventoryItem(
+	virtual bool DropToWorld(const FVector& InitialVelocity);
+	virtual bool InitializeFromInventoryItem(
 		const ULibInventoryItemInstance* ItemInstance);
 	bool ConsumeIntoInventory();
 
 	UFUNCTION(BlueprintPure, Category = "Pickup|Inventory")
 	bool ShouldAutoStoreOnPickup() const { return bAutoStoreOnPickup; }
+
+	UFUNCTION(BlueprintPure, Category="Pickup|Interaction")
+	bool IsInteractionAllowedWhileHeld(ELibraryInteractionType Action) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Pickup|Interaction")
 	bool CompleteSuccessfulUse();
@@ -73,6 +77,12 @@ public:
 	}
 	
 protected:
+	/** When enabled, only actions in AllowedActionsWhileHeld are offered. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Pickup|Interaction")
+	bool bRestrictActionsWhileHeld = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Pickup|Interaction", meta=(EditCondition="bRestrictActionsWhileHeld"))
+	TArray<ELibraryInteractionType> AllowedActionsWhileHeld;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pickup|Inventory")
 	bool bAutoStoreOnPickup = false;
 
@@ -90,12 +100,15 @@ protected:
 	FTransform GetDesiredCarryTransform() const;
 	FTransform GetDesiredReceiverPreviewTransform() const;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory")
+	UPROPERTY(EditDefaultsOnly, ReplicatedUsing=OnRep_ItemIdentity, BlueprintReadOnly, Category = "Inventory")
 	TObjectPtr<ULibInventoryItemDefinition> InventoryItemDefinition = nullptr;
 	
 	/** Row name in InventoryItemDefinition's VariantDataTable. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory")
+	UPROPERTY(EditAnywhere, ReplicatedUsing=OnRep_ItemIdentity, BlueprintReadOnly, Category = "Inventory")
 	FName ItemVariantId = NAME_None;
+
+	UFUNCTION()
+	virtual void OnRep_ItemIdentity();
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Pickup|Drop",
 		meta = (ClampMin = "0.0"))
@@ -123,6 +136,8 @@ protected:
 	bool bReceiverHoldPreviewActive = false;
 
 	bool bDroppedPhysicsActive = false;
+	bool bCarryDestinationBlocked = false;
+	TWeakObjectPtr<UPrimitiveComponent> LastCarryBlocker;
 	float TimeBelowSettleSpeed = 0.0f;
 	FTransform DefaultObjectMeshRelativeTransform = FTransform::Identity;
 };

@@ -7,6 +7,7 @@
 #include "Interaction/InteractionComponent.h"
 #include "Logging/LibraryLogCategories.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 
 UCarryComponent::UCarryComponent()
@@ -39,7 +40,16 @@ bool UCarryComponent::TrySetHeldItem(AActor* NewItem)
 		*GetNameSafe(NewItem)
 	);
 
-	NotifyInteractionStateChanged();
+	// BeginCarry finishes setting the pickup's owner and carry target after
+	// TrySetHeldItem returns. Querying the preview before then can fail.
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimerForNextTick(
+			FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				NotifyInteractionStateChanged();
+			}));
+	}
 	
 	return true;
 }

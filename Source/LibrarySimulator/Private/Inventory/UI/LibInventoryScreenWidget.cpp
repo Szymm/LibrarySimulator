@@ -43,6 +43,20 @@ void ULibInventoryScreenWidget::NativeConstruct()
 	UpdateSelectionPresentation();
 }
 
+void ULibInventoryScreenWidget::NativeDestruct()
+{
+	if (IsValid(InventoryComponent))
+		InventoryComponent->OnInventoryViewChanged.RemoveAll(this);
+	Super::NativeDestruct();
+}
+
+void ULibInventoryScreenWidget::HandleInventoryViewChanged()
+{
+	ClearSelection();
+	RebuildInventoryLayout();
+	RefreshCarryPreview();
+}
+
 void ULibInventoryScreenWidget::NativeTick(
 	const FGeometry& MyGeometry,
 	float InDeltaTime)
@@ -111,32 +125,13 @@ void ULibInventoryScreenWidget::HandleInventoryDragReleased(
 		return;
 	}
 
-	FText FailureReason;
-	if (!InventoryComponent->TryMoveItem(
-		DragSourceCell->SlotType,
-		DragSourceCell->CellIndex,
-		DestinationCell->SlotType,
-		DestinationCell->CellIndex,
-		FailureReason))
-	{
-		UE_LOG(LogLibraryInventory, Warning,
-			TEXT("Inventory drag rejected from %s cell %d to %s cell %d. Reason: %s"),
-			*UEnum::GetValueAsString(DragSourceCell->SlotType),
-			DragSourceCell->CellIndex,
-			*UEnum::GetValueAsString(DestinationCell->SlotType),
-			DestinationCell->CellIndex,
-			*FailureReason.ToString());
-		FinishInventoryDrag(true, FailureReason);
-		return;
-	}
-
-	UE_LOG(LogLibraryInventory, Log,
-		TEXT("Inventory drag moved item to %s cell %d."),
-		*UEnum::GetValueAsString(DestinationCell->SlotType),
-		DestinationCell->CellIndex);
+	const EInventorySlot From = DragSourceCell->SlotType;
+	const int32 FromIndex = DragSourceCell->CellIndex;
+	const EInventorySlot To = DestinationCell->SlotType;
+	const int32 ToIndex = DestinationCell->CellIndex;
+	const FGuid ItemId = IsValid(DraggedItem) ? DraggedItem->GetInstanceId() : FGuid();
 	FinishInventoryDrag();
-	RebuildInventoryLayout();
-	RefreshCarryPreview();
+	InventoryComponent->RequestMove(From, FromIndex, To, ToIndex, ItemId);
 }
 
 void ULibInventoryScreenWidget::HandleHoldButtonClicked()
@@ -151,19 +146,8 @@ void ULibInventoryScreenWidget::HandleHoldButtonClicked()
 		return;
 	}
 
-	FText FailureReason;
-	if (!InventoryComponent->TryHoldItemInHands(
-		SelectedCell->SlotType,
-		SelectedCell->CellIndex,
-		FailureReason))
-	{
-		UE_LOG(LogLibraryInventory, Warning,
-			TEXT("Could not hold selected inventory item. Reason: %s"),
-			*FailureReason.ToString());
-		return;
-	}
-
-	Character->CloseInventoryUIAfterHold();
+	InventoryComponent->RequestHold(SelectedCell->SlotType, SelectedCell->CellIndex,
+		SelectedItem->GetInstanceId());
 }
 
 void ULibInventoryScreenWidget::HandleDropButtonClicked()
@@ -175,19 +159,8 @@ void ULibInventoryScreenWidget::HandleDropButtonClicked()
 		return;
 	}
 
-	FText FailureReason;
-	if (!InventoryComponent->TryDropItemToWorld(
-		SelectedCell->SlotType,
-		SelectedCell->CellIndex,
-		FailureReason))
-	{
-		UE_LOG(LogLibraryInventory, Warning,
-			TEXT("Could not drop selected inventory item. Reason: %s"),
-			*FailureReason.ToString());
-		return;
-	}
-
-	RebuildInventoryLayout();
+	InventoryComponent->RequestDrop(SelectedCell->SlotType, SelectedCell->CellIndex,
+		SelectedItem->GetInstanceId());
 }
 
 bool ULibInventoryScreenWidget::InitializeFromInventory(
@@ -201,7 +174,10 @@ bool ULibInventoryScreenWidget::InitializeFromInventory(
 		return false;
 	}
 
+	if (IsValid(InventoryComponent))
+		InventoryComponent->OnInventoryViewChanged.RemoveAll(this);
 	InventoryComponent = InInventoryComponent;
+	InventoryComponent->OnInventoryViewChanged.AddUObject(this, &ThisClass::HandleInventoryViewChanged);
 	return RebuildInventoryLayout();
 }
 
@@ -377,19 +353,8 @@ void ULibInventoryScreenWidget::HandleCellClicked(
 			return;
 		}
 
-		FText FailureReason;
-		if (!InventoryComponent->TryStoreHeldItemInCell(
-			CellWidget->SlotType,
-			CellWidget->CellIndex,
-			FailureReason))
-		{
-			SetCarryPlacementFeedback(FailureReason);
-			return;
-		}
-
 		SetCarryPlacementFeedback(FText::GetEmpty());
-		RebuildInventoryLayout();
-		RefreshCarryPreview();
+		InventoryComponent->RequestStoreHeld(CellWidget->SlotType, CellWidget->CellIndex);
 		return;
 	}
 

@@ -85,34 +85,81 @@ void AInteractableBase::Interact_Implementation(
 
 UStaticMeshComponent* AInteractableBase::FindReceiverHoldSocketComponent() const
 {
-	if (!bCanReceiveHeldItems || ReceiverHoldSocketName.IsNone())
+	UStaticMeshComponent* Mesh = nullptr;
+	FName SocketName = NAME_None;
+	return FindReceiverHoldSocket(GetActorLocation(), Mesh, SocketName)
+		? Mesh
+		: nullptr;
+}
+
+bool AInteractableBase::FindReceiverHoldSocket(
+	const FVector& ReferenceLocation,
+	UStaticMeshComponent*& OutMesh,
+	FName& OutSocketName) const
+{
+	OutMesh = nullptr;
+	OutSocketName = NAME_None;
+	if (!bCanReceiveHeldItems)
 	{
-		return nullptr;
+		return false;
 	}
 
 	TArray<UStaticMeshComponent*> MeshComponents;
 	GetComponents<UStaticMeshComponent>(MeshComponents);
+	float BestDistanceSquared = TNumericLimits<float>::Max();
+	const FName SocketNames[] =
+	{
+		ReceiverHoldSocketName,
+		ReceiverHoldSocketNameOtherSide
+	};
+
 	for (UStaticMeshComponent* MeshComponent : MeshComponents)
 	{
-		if (IsValid(MeshComponent)
-			&& MeshComponent->DoesSocketExist(ReceiverHoldSocketName))
+		if (!IsValid(MeshComponent))
 		{
-			return MeshComponent;
+			continue;
+		}
+
+		for (const FName SocketName : SocketNames)
+		{
+			if (SocketName.IsNone() || !MeshComponent->DoesSocketExist(SocketName))
+			{
+				continue;
+			}
+
+			const float DistanceSquared = FVector::DistSquared(
+				ReferenceLocation,
+				MeshComponent->GetSocketLocation(SocketName));
+			if (DistanceSquared < BestDistanceSquared)
+			{
+				BestDistanceSquared = DistanceSquared;
+				OutMesh = MeshComponent;
+				OutSocketName = SocketName;
+			}
 		}
 	}
-	return nullptr;
+
+	return IsValid(OutMesh);
 }
 
 bool AInteractableBase::SetHeldItemReceiverPreview(
 	const FInteractionContext& Context) const
 {
-	UStaticMeshComponent* ReceiverMesh = FindReceiverHoldSocketComponent();
-	if (!IsValid(Context.HeldItem) || !IsValid(ReceiverMesh))
+	const FVector ReferenceLocation = IsValid(Context.Instigator)
+		? Context.Instigator->GetPawnViewLocation()
+		: GetActorLocation();
+	UStaticMeshComponent* ReceiverMesh = nullptr;
+	FName ReceiverSocketName = NAME_None;
+	if (!IsValid(Context.HeldItem)
+		|| !FindReceiverHoldSocket(
+			ReferenceLocation,
+			ReceiverMesh,
+			ReceiverSocketName))
 	{
 		return false;
 	}
 
 	return Context.HeldItem->BeginReceiverHoldPreview(
 		ReceiverMesh,
-		ReceiverHoldSocketName);
+		ReceiverSocketName);
 }

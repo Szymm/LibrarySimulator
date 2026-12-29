@@ -3,6 +3,7 @@
 #include "Character/PlayerCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -12,6 +13,7 @@
 #include "Input/PlayerInputDataAsset.h"
 #include "InputMappingContext.h"
 #include "Interaction/CarryComponent.h"
+#include "Interaction/PickableItemBase.h"
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionComponent.h"
 #include "Inventory/LibInventoryComponent.h"
@@ -37,6 +39,21 @@ APlayerCharacter::APlayerCharacter()
     FirstPersonCamera->SetupAttachment(GetRootComponent());
     FirstPersonCamera->SetRelativeLocation(FVector(0.0f, 0.0f, 64.0f));
     FirstPersonCamera->bUsePawnControlRotation = true;
+    FirstPersonCamera->bEnableFirstPersonFieldOfView = true;
+    FirstPersonCamera->bEnableFirstPersonScale = true;
+    FirstPersonCamera->FirstPersonFieldOfView = 70.0f;
+    FirstPersonCamera->FirstPersonScale = 0.6f;
+
+    GetMesh()->SetOwnerNoSee(true);
+    // The local first-person mesh copies the body pose even when the body is hidden from its owner.
+    GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonMesh"));
+    FirstPersonMesh->SetupAttachment(GetMesh());
+    FirstPersonMesh->AddTickPrerequisiteComponent(GetMesh());
+    FirstPersonMesh->SetOnlyOwnerSee(true);
+    FirstPersonMesh->SetVisibility(false);
+    FirstPersonMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FirstPersonMesh->SetCollisionProfileName(TEXT("NoCollision"));
     
     HoldPoint = CreateDefaultSubobject<USceneComponent>(TEXT("HoldPoint"));
     HoldPoint->SetupAttachment(FirstPersonCamera);
@@ -83,6 +100,16 @@ void APlayerCharacter::BeginPlay()
 void APlayerCharacter::Tick(float DeltaSeconds)
 {
     ABaseCharacter::Tick(DeltaSeconds);
+    // Unpossessing (for example with PIE eject) must also hide the FP copy.
+    const bool bLocalPlayerView = IsPlayerControlled() && IsLocallyControlled();
+    if (FirstPersonMesh->IsVisible() != bLocalPlayerView)
+    {
+        FirstPersonMesh->SetVisibility(bLocalPlayerView);
+    }
+    if (GetMesh()->bOwnerNoSee != bLocalPlayerView)
+    {
+        GetMesh()->SetOwnerNoSee(bLocalPlayerView);
+    }
     UpdateInteractionTrace();
 }
 
@@ -108,6 +135,13 @@ void APlayerCharacter::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
 
+    GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FirstPersonMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    // Hide the lower body and head only on the local-view copy. The world
+    // mesh keeps every bone for other players and AI.
+    FirstPersonMesh->HideBoneByName(TEXT("thigh_l"), EPhysBodyOp::PBO_None);
+    FirstPersonMesh->HideBoneByName(TEXT("thigh_r"), EPhysBodyOp::PBO_None);
+    FirstPersonMesh->HideBoneByName(TEXT("neck_01"), EPhysBodyOp::PBO_None);
     GetCharacterMovement()->bOrientRotationToMovement = false;
 }
 
@@ -433,14 +467,25 @@ void APlayerCharacter::UpdateInteractionTrace()
     FHitResult Hit;
     FCollisionQueryParams QueryParams;
     QueryParams.AddIgnoredActor(this);
+    if (CarryComponent && IsValid(CarryComponent->GetHeldItem()))
+    {
+        QueryParams.AddIgnoredActor(CarryComponent->GetHeldItem());
+    }
 
-    GetWorld()->LineTraceSingleByChannel(
-        Hit,
-        Start,
-        End,
-        ECC_GameTraceChannel1, // InteractionTrace
-        QueryParams
-    );
+    // Held items must not obstruct interaction with the shelf or door behind
+    // them, including items held by other players.
+    while (GetWorld()->LineTraceSingleByChannel(
+        Hit, Start, End, ECC_GameTraceChannel1, QueryParams))
+    {
+        APickableItemBase* Pickup = Cast<APickableItemBase>(Hit.GetActor());
+        const APawn* Holder = Pickup ? Cast<APawn>(Pickup->GetOwner()) : nullptr;
+        const UCarryComponent* HolderCarry = Holder
+            ? Holder->FindComponentByClass<UCarryComponent>() : nullptr;
+        if (!HolderCarry || HolderCarry->GetHeldItem() != Pickup)
+            break;
+        QueryParams.AddIgnoredActor(Pickup);
+        Hit = FHitResult();
+    }
 
     AInteractableBase* Target = Cast<AInteractableBase>(Hit.GetActor());
 

@@ -15,6 +15,7 @@
 #include "Inventory/LibInventoryItemDefinition.h"
 #include "Inventory/LibInventoryItemInstance.h"
 #include "Logging/LibraryLogCategories.h"
+#include "Net/UnrealNetwork.h"
 
 APickableItemBase::APickableItemBase()
 {
@@ -24,12 +25,40 @@ APickableItemBase::APickableItemBase()
 	bCanReceiveHeldItems = false;
 }
 
+bool APickableItemBase::IsInteractionAllowedWhileHeld(ELibraryInteractionType Action) const
+{
+	return Action != ELibraryInteractionType::None
+		&& (!bRestrictActionsWhileHeld || AllowedActionsWhileHeld.Contains(Action));
+}
+
+void APickableItemBase::GetLifetimeReplicatedProps(
+	TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APickableItemBase, InventoryItemDefinition);
+	DOREPLIFETIME(APickableItemBase, ItemVariantId);
+}
+
+void APickableItemBase::OnRep_ItemIdentity()
+{
+	const APawn* OwningPawn = Cast<APawn>(GetOwner());
+	if (!OwningPawn || !OwningPawn->IsLocallyControlled()) return;
+
+	if (UInteractionComponent* Interaction =
+		OwningPawn->FindComponentByClass<UInteractionComponent>())
+	{
+		Interaction->RefreshInteraction();
+	}
+}
+
 void APickableItemBase::BeginPlay()
 {
 	Super::BeginPlay();
 
 	if (IsValid(ObjectMesh))
 	{
+		// Blueprint collision presets may override the native defaults.
+		ObjectMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 		DefaultObjectMeshRelativeTransform = ObjectMesh->GetRelativeTransform();
 	}
 }
@@ -52,7 +81,7 @@ FTransform APickableItemBase::GetDesiredCarryTransform() const
 	return FTransform(
 		DesiredRotation,
 		DesiredLocation,
-		CarryTargetTransform.GetScale3D()
+		ObjectMesh->GetComponentScale()
 	);
 }
 
@@ -65,9 +94,11 @@ FTransform APickableItemBase::GetDesiredReceiverPreviewTransform() const
 		return GetDesiredCarryTransform();
 	}
 
-	return ReceiverPreviewMesh->GetSocketTransform(
+	FTransform Preview = ReceiverPreviewMesh->GetSocketTransform(
 		ReceiverPreviewSocketName,
 		RTS_World);
+	Preview.SetScale3D(ObjectMesh->GetComponentScale());
+	return Preview;
 }
 
 void APickableItemBase::Tick(float DeltaSeconds)
@@ -94,10 +125,11 @@ void APickableItemBase::Tick(float DeltaSeconds)
 		}
 
 		const FTransform DesiredCarryTransform = GetDesiredCarryTransform();
+		// First try to return to the hand. A blocked item may have become free
+		// since the previous frame, even if the player has already moved away.
+		UpdateCarryTransform(DesiredCarryTransform);
 		const float DistanceToHoldPoint = FVector::Distance(
-			ObjectMesh->GetComponentLocation(),
-			DesiredCarryTransform.GetLocation()
-		);
+			ObjectMesh->GetComponentLocation(), DesiredCarryTransform.GetLocation());
 
 		if (DistanceToHoldPoint > MaxCarryDistance)
 		{
@@ -114,7 +146,6 @@ void APickableItemBase::Tick(float DeltaSeconds)
 			return;
 		}
 
-		UpdateCarryTransform(DesiredCarryTransform);
 		return;
 	}
 
@@ -399,6 +430,14 @@ bool APickableItemBase::BeginCarry(USceneComponent* HoldPoint)
 	CarryTarget = HoldPoint;
 	bDroppedPhysicsActive = false;
 	TimeBelowSettleSpeed = 0.0f;
+	// Physics detaches a non-root mesh. The scene root may still be at the
+	// original spawn location, so recover it from the actual mesh position
+	// before starting the carry sweep.
+	const FTransform PickupMeshWorld = ObjectMesh->GetComponentTransform();
+	// A shelf attaches books to its root. Detach before moving the pickup,
+	// otherwise movement replication can keep sending an attachment instead
+	// of the world transform used by the carry sweep.
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	SetOwner(Character);
 
 	ObjectPrimitive->SetSimulatePhysics(false);
@@ -407,14 +446,18 @@ bool APickableItemBase::BeginCarry(USceneComponent* HoldPoint)
 
 	if (ObjectMesh->GetAttachParent() != SceneRoot)
 	{
+		const FTransform PickupRootWorld =
+			DefaultObjectMeshRelativeTransform.Inverse() * PickupMeshWorld;
+		SetActorTransform(PickupRootWorld, false, nullptr, ETeleportType::TeleportPhysics);
 		ObjectMesh->AttachToComponent(
 			SceneRoot,
-			FAttachmentTransformRules::KeepRelativeTransform
+			FAttachmentTransformRules::KeepWorldTransform
 		);
 		ObjectMesh->SetRelativeTransform(DefaultObjectMeshRelativeTransform);
 	}
 
 	UpdateCarryTransform(GetDesiredCarryTransform());
+	ForceNetUpdate();
 	
 	UE_LOG(
 		LogLibraryInteraction,
@@ -450,6 +493,7 @@ bool APickableItemBase::InitializeFromInventoryItem(
 
 	InventoryItemDefinition = Definition;
 	ItemVariantId = ItemInstance->GetVariantId();
+	ForceNetUpdate();
 
 	UE_LOG(LogLibraryInventory, Log,
 		TEXT("%s initialized from inventory item %s with variant '%s'."),
@@ -480,6 +524,9 @@ bool APickableItemBase::ConsumeIntoInventory()
 		return false;
 	}
 
+	// The temporary receiver preview attaches this actor to the target mesh.
+	// Detach before clearing CarryTarget or destroying/storing the item.
+	EndReceiverHoldPreview();
 	CarryComponent->ClearHeldItem(this);
 	CarryTarget = nullptr;
 	SetOwner(nullptr);
@@ -552,47 +599,40 @@ void APickableItemBase::UpdateCarryTransform(const FTransform& DesiredTransform)
 		return;
 	}
 
-	// Check whether the item's collision shape fits at the hold point. If that
-	// destination is clear, teleport there even if the path from the old item
-	// location crosses an obstacle. If the destination is blocked, keep the
-	// swept movement so the item remains blocked by that obstacle.
-	FComponentQueryParams OverlapParams(
-		SCENE_QUERY_STAT(CarryDestinationCheck), nullptr);
-	OverlapParams.AddIgnoredActor(this);
-	OverlapParams.AddIgnoredActor(GetOwner());
-
-	TArray<FOverlapResult> DestinationOverlaps;
-	ObjectMesh->ComponentOverlapMulti(
-		DestinationOverlaps,
-		GetWorld(),
-		DesiredTransform.GetLocation(),
-		DesiredTransform.GetRotation(),
-		ObjectMesh->GetCollisionObjectType(),
-		OverlapParams
-	);
-
-	const bool bDestinationBlocked = DestinationOverlaps.ContainsByPredicate(
-		[](const FOverlapResult& Overlap)
+	// Carrying is a teleport. Only the destination must be clear.
+	FComponentQueryParams Params(SCENE_QUERY_STAT(CarryDestination), nullptr);
+	Params.AddIgnoredActor(this);
+	Params.AddIgnoredActor(GetOwner());
+	Params.bIgnoreTouches = true;
+	TArray<FOverlapResult> Overlaps;
+	const bool bBlocked = !bReceiverHoldPreviewActive &&
+		GetWorld()->ComponentOverlapMulti(Overlaps, ObjectMesh,
+			DesiredTransform.GetLocation(), DesiredTransform.GetRotation(), Params);
+	if (bBlocked)
+	{
+		const FOverlapResult* Blocker = Overlaps.FindByPredicate(
+			[](const FOverlapResult& Result) { return Result.bBlockingHit; });
+		UPrimitiveComponent* Component = Blocker ? Blocker->GetComponent() : nullptr;
+		if (!bCarryDestinationBlocked || LastCarryBlocker.Get() != Component)
 		{
-			return Overlap.bBlockingHit;
-		});
-	const bool bCanTeleportToHoldPoint = !bDestinationBlocked;
-	// DesiredTransform describes the mesh. Keep its authored relative transform
-	// fixed and move the actor root to the matching world transform. Deriving
-	// from ObjectMesh->GetRelativeTransform() after SetWorldLocationAndRotation
-	// would use a relative transform that has already changed to reach the new
-	// world location, causing the actor origin/gizmo to drift during carry.
-	const FTransform ActorTransform =
-		DefaultObjectMeshRelativeTransform.Inverse() * DesiredTransform;
-	FHitResult Hit;
-	SetActorTransform(
-		ActorTransform,
-		!bCanTeleportToHoldPoint,
-		&Hit,
-		bCanTeleportToHoldPoint
-			? ETeleportType::TeleportPhysics
-			: ETeleportType::None
-	);
+			UE_LOG(LogLibraryInteraction, Warning,
+				TEXT("%s carry destination blocked by %s / %s at %s. Current: %s."),
+				*GetNameSafe(this), *GetNameSafe(Blocker ? Blocker->GetActor() : nullptr),
+				*GetNameSafe(Component), *DesiredTransform.GetLocation().ToString(),
+				*ObjectMesh->GetComponentLocation().ToString());
+		}
+		bCarryDestinationBlocked = true;
+		LastCarryBlocker = Component;
+		return;
+	}
+	if (bCarryDestinationBlocked)
+	{
+		UE_LOG(LogLibraryInteraction, Log, TEXT("%s carry destination is clear; teleporting."), *GetNameSafe(this));
+	}
+	bCarryDestinationBlocked = false;
+	LastCarryBlocker.Reset();
+	const FTransform ActorTransform = ObjectMesh->GetRelativeTransform().Inverse() * DesiredTransform;
+	SetActorTransform(ActorTransform, false, nullptr, ETeleportType::TeleportPhysics);
 }
 
 bool APickableItemBase::BeginReceiverHoldPreview(
@@ -684,6 +724,8 @@ bool APickableItemBase::DropFromHands()
 		return false;
 	}
 
+	// Return from a receiver socket to the held transform before dropping.
+	EndReceiverHoldPreview();
 	const FVector DropVelocity = Character->GetVelocity();
 
 	Character->GetCarryComponent()->ClearHeldItem(this);

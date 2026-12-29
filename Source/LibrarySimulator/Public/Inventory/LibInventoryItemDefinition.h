@@ -30,7 +30,7 @@ public:
 
 	/** Physical representation spawned when taken out of a container. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World")
-	TSubclassOf<AActor> WorldActorClass;
+	TSoftClassPtr<AActor> WorldActorClass;
 
 	/** Whether this item can also be transferred into an inventory container. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Handling")

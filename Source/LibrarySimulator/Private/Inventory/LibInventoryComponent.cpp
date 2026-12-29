@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Szymon Jurkowski. All Rights Reserved.
 
 #include "Inventory/LibInventoryComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "UI/LibPlayerMessages.h"
 #include "Inventory/LibInventoryContainer.h"
 #include "Inventory/LibInventoryDefaultsDataAsset.h"
 #include "Inventory/LibInventoryItemDefinition.h"
@@ -128,6 +130,7 @@ bool ULibInventoryComponent::InitializeInventory(
 	
 	if (bResult)
 	{
+		RefreshInventorySnapshot();
 		UE_LOG(
 			LogLibraryInventory,
 			Log,
@@ -276,6 +279,7 @@ bool ULibInventoryComponent::TryAddItem(
         OutCellIndex
     );
 
+    RefreshInventorySnapshot();
     return true;
 }
 
@@ -313,6 +317,7 @@ bool ULibInventoryComponent::TryAddItemToAnyAllowedSlot(
 		int32 AddedIndex = INDEX_NONE;
 		if (Container->TryAddItem(NewItem, Slot, AddedIndex, LastReason))
 		{
+			RefreshInventorySnapshot();
 			OutSlot = Slot;
 			OutCellIndex = AddedIndex;
 			OutFailureReason = FText::GetEmpty();
@@ -412,6 +417,7 @@ bool ULibInventoryComponent::TryRemoveItem(
         CellIndex
     );
 
+    RefreshInventorySnapshot();
     return true;
 }
 
@@ -480,6 +486,7 @@ bool ULibInventoryComponent::TryDropItemToWorld(
 			Slot,
 			RestoredCellIndex,
 			RestoreFailureReason);
+		RefreshInventorySnapshot();
 		SpawnedPickable->Destroy();
 
 		if (bRestored)
@@ -746,6 +753,7 @@ bool ULibInventoryComponent::TryStoreHeldItemInCell(
 		*VariantIdString,
 		*UEnum::GetValueAsString(Slot),
 		CellIndex);
+	RefreshInventorySnapshot();
 	return true;
 }
 
@@ -839,6 +847,7 @@ bool ULibInventoryComponent::TryMoveItem(
         ToCellIndex
     );
 
+    RefreshInventorySnapshot();
     return true;
 }
 
@@ -860,4 +869,147 @@ bool ULibInventoryComponent::CanMoveItemToCell(
 		ToSlot,
 		ToCellIndex,
 		OutFailureReason);
+}
+
+void ULibInventoryComponent::GetLifetimeReplicatedProps(
+    TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(ULibInventoryComponent, ReplicatedSlots, COND_OwnerOnly);
+}
+
+void ULibInventoryComponent::RefreshInventorySnapshot()
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || !IsValid(Container)) return;
+    Container->MakeSnapshot(ReplicatedSlots);
+    GetOwner()->ForceNetUpdate();
+    OnInventoryViewChanged.Broadcast();
+}
+
+void ULibInventoryComponent::OnRep_InventorySlots()
+{
+    if (!IsValid(Container)) Container = NewObject<ULibInventoryContainer>(this);
+    Container->BuildReplica(ReplicatedSlots);
+    OnInventoryViewChanged.Broadcast();
+}
+
+void ULibInventoryComponent::RequestMove(EInventorySlot From, int32 FromIndex,
+    EInventorySlot To, int32 ToIndex, const FGuid& ItemId)
+{
+    SubmitRequest(ELibInventoryRequest::Move, From, FromIndex, To, ToIndex, ItemId);
+}
+
+void ULibInventoryComponent::RequestHold(EInventorySlot Slot, int32 Index,
+    const FGuid& ItemId)
+{
+    SubmitRequest(ELibInventoryRequest::Hold, Slot, Index, EInventorySlot::None, INDEX_NONE, ItemId);
+}
+
+void ULibInventoryComponent::RequestDrop(EInventorySlot Slot, int32 Index,
+    const FGuid& ItemId)
+{
+    SubmitRequest(ELibInventoryRequest::Drop, Slot, Index, EInventorySlot::None, INDEX_NONE, ItemId);
+}
+
+void ULibInventoryComponent::RequestStoreHeld(EInventorySlot Slot, int32 Index)
+{
+    SubmitRequest(ELibInventoryRequest::StoreHeld, Slot, Index, EInventorySlot::None, INDEX_NONE, FGuid());
+}
+
+void ULibInventoryComponent::SubmitRequest(ELibInventoryRequest Request,
+    EInventorySlot From, int32 FromIndex, EInventorySlot To, int32 ToIndex,
+    const FGuid& ItemId)
+{
+    const APawn* Pawn = Cast<APawn>(GetOwner());
+    if (!Pawn || !Pawn->IsLocallyControlled()) return;
+    const int32 RequestId = ++NextRequestId;
+    const APlayerCharacter* Character = Cast<APlayerCharacter>(Pawn);
+    AActor* ExpectedHeldItem = Request == ELibInventoryRequest::StoreHeld
+        && Character && Character->GetCarryComponent()
+        ? Character->GetCarryComponent()->GetHeldItem() : nullptr;
+    if (GetOwner()->HasAuthority())
+        ExecuteRequest(RequestId, Request, From, FromIndex, To, ToIndex, ItemId, ExpectedHeldItem);
+    else
+        ServerRequestInventory(RequestId, Request, From, FromIndex, To, ToIndex, ItemId, ExpectedHeldItem);
+}
+
+void ULibInventoryComponent::ServerRequestInventory_Implementation(int32 RequestId,
+    ELibInventoryRequest Request, EInventorySlot From, int32 FromIndex,
+    EInventorySlot To, int32 ToIndex, FGuid ItemId, AActor* ExpectedHeldItem)
+{
+    ExecuteRequest(RequestId, Request, From, FromIndex, To, ToIndex, ItemId, ExpectedHeldItem);
+}
+
+void ULibInventoryComponent::ExecuteRequest(int32 RequestId, ELibInventoryRequest Request,
+    EInventorySlot From, int32 FromIndex, EInventorySlot To, int32 ToIndex,
+    const FGuid& ItemId, AActor* ExpectedHeldItem)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority()) return;
+    FText Reason;
+    bool bSuccess = false;
+    if (Request == ELibInventoryRequest::StoreHeld)
+    {
+        const APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
+        const UCarryComponent* Carry = Character ? Character->GetCarryComponent() : nullptr;
+        if (!IsValid(ExpectedHeldItem) || !Carry || Carry->GetHeldItem() != ExpectedHeldItem)
+            Reason = NSLOCTEXT("Inventory", "HeldChanged", "The held item has changed.");
+    }
+    else
+    {
+        ULibInventoryItemInstance* Item = IsValid(Container)
+            ? FindInventoryItem(Container, From, FromIndex) : nullptr;
+        if (!IsValid(Item) || !ItemId.IsValid() || Item->GetInstanceId() != ItemId)
+            Reason = NSLOCTEXT("Inventory", "ItemChanged", "The selected item has changed.");
+    }
+    if (Reason.IsEmpty())
+    {
+        switch (Request)
+        {
+        case ELibInventoryRequest::Move:
+            bSuccess = TryMoveItem(From, FromIndex, To, ToIndex, Reason);
+            break;
+        case ELibInventoryRequest::Hold:
+            bSuccess = TryHoldItemInHands(From, FromIndex, Reason);
+            break;
+        case ELibInventoryRequest::Drop:
+            bSuccess = TryDropItemToWorld(From, FromIndex, Reason);
+            break;
+        case ELibInventoryRequest::StoreHeld:
+            bSuccess = TryStoreHeldItemInCell(From, FromIndex, Reason);
+            break;
+        default:
+            Reason = NSLOCTEXT("Inventory", "InvalidRequest", "Invalid inventory request.");
+            break;
+        }
+    }
+    const APawn* Pawn = Cast<APawn>(GetOwner());
+    if (Pawn && Pawn->IsLocallyControlled())
+        ReportResult(RequestId, Request, bSuccess, Reason);
+    else
+        ClientInventoryResult(RequestId, Request, bSuccess, Reason);
+}
+
+void ULibInventoryComponent::ClientInventoryResult_Implementation(int32 RequestId,
+    ELibInventoryRequest Request, bool bSuccess, const FText& Reason)
+{
+    ReportResult(RequestId, Request, bSuccess, Reason);
+}
+
+void ULibInventoryComponent::ReportResult(int32 RequestId, ELibInventoryRequest Request,
+    bool bSuccess, const FText& Reason)
+{
+    OnInventoryRequestResult.Broadcast(RequestId, bSuccess, Reason);
+    if (bSuccess && Request == ELibInventoryRequest::Hold)
+    {
+        if (APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner()))
+            Character->CloseInventoryUIAfterHold();
+    }
+    if (!bSuccess)
+    {
+        const APawn* Pawn = Cast<APawn>(GetOwner());
+        APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+        ULibPlayerMessages::ShowPlayerMessage(PC, Reason.IsEmpty()
+            ? NSLOCTEXT("Inventory", "RequestFailed", "Inventory request failed.") : Reason,
+            ELibPlayerMessageType::Error);
+    }
 }

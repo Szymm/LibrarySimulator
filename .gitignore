@@ -5,6 +5,9 @@ Intermediate/
 Saved/
 ContentSource/
 Idea/
+Docs/
+tmp/
+Scripts/
 
 # IDE
 .vs/

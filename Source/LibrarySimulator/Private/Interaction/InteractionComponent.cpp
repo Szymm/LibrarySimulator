@@ -3,15 +3,124 @@
 #include "Interaction/InteractionComponent.h"
 
 #include "GameFramework/Pawn.h"
+#include "Books/BookBase.h"
+#include "Books/BookshelfBase.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionProvider.h"
 #include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 
 UInteractionComponent::UInteractionComponent()
 {
     SetIsReplicatedByDefault(true);
+    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(
+        TEXT("/Game/UI/Interactions/M_InteractionOutline.M_InteractionOutline"));
+    OutlineCube = Cube.Object;
+    OutlineMaterial = Material.Object;
+}
+
+void UInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
+{
+    Super::TickComponent(DeltaTime, TickType, TickFunction);
+    const APawn* Pawn = Cast<APawn>(GetOwner());
+    if (Pawn && Pawn->IsLocallyControlled()) UpdateLocalOutline();
+}
+
+void UInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    for (UStaticMeshComponent* Edge : OutlineEdges) if (IsValid(Edge)) Edge->DestroyComponent();
+    OutlineEdges.Reset();
+    Super::EndPlay(EndPlayReason);
+}
+
+void UInteractionComponent::HideLocalOutline()
+{
+    for (UStaticMeshComponent* Edge : OutlineEdges) if (Edge->IsVisible()) Edge->SetVisibility(false);
+}
+
+void UInteractionComponent::SetLocalOutline(const FVector& Center, const FVector& Extent, const FQuat& Rotation, bool bAllowed)
+{
+    if (!GetOwner() || !GetOwner()->GetRootComponent() || !OutlineCube || !OutlineMaterial) return;
+    if (!YellowOutline || !RedOutline)
+    {
+        YellowOutline = UMaterialInstanceDynamic::Create(OutlineMaterial, this);
+        RedOutline = UMaterialInstanceDynamic::Create(OutlineMaterial, this);
+        YellowOutline->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f, .75f, 0.f));
+        RedOutline->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f, .015f, .01f));
+    }
+    while (OutlineEdges.Num() < 12)
+    {
+        UStaticMeshComponent* Edge = NewObject<UStaticMeshComponent>(GetOwner(), NAME_None, RF_Transient);
+        Edge->SetupAttachment(GetOwner()->GetRootComponent());
+        Edge->SetStaticMesh(OutlineCube);
+        Edge->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Edge->SetCastShadow(false);
+        Edge->SetVisibility(false);
+        Edge->RegisterComponent();
+        OutlineEdges.Add(Edge);
+    }
+    int32 Index = 0;
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        for (int32 Corner = 0; Corner < 8; ++Corner)
+        {
+            if (Corner & (1 << Axis)) continue;
+            FVector A((Corner & 1) ? Extent.X : -Extent.X,
+                (Corner & 2) ? Extent.Y : -Extent.Y, (Corner & 4) ? Extent.Z : -Extent.Z);
+            FVector B = A;
+            B[Axis] = Extent[Axis];
+            const FVector Direction = Rotation.RotateVector(B - A);
+            const FVector Mid = Center + Rotation.RotateVector((A + B) * .5f);
+            UStaticMeshComponent* Edge = OutlineEdges[Index++];
+            Edge->SetMaterial(0, bAllowed ? YellowOutline : RedOutline);
+            Edge->SetWorldLocationAndRotation(Mid, FQuat::FindBetweenNormals(FVector::ForwardVector, Direction.GetSafeNormal()));
+            Edge->SetWorldScale3D(FVector(Direction.Size() / 100.f, .006f, .006f));
+            Edge->SetVisibility(true);
+        }
+    }
+}
+
+void UInteractionComponent::UpdateLocalOutline()
+{
+    FVector Center, Extent;
+    FQuat Rotation;
+    if (FocusedBook.IsValid() && FocusedBook->GetShelfFocusOutline(Center, Extent, Rotation))
+    {
+        SetLocalOutline(Center, Extent, Rotation, true);
+        return;
+    }
+    if (ABookshelfBase* Shelf = Cast<ABookshelfBase>(LookedAtTarget.Get()))
+    {
+        const FInteractionContext Context = BuildContext(Shelf);
+        bool bAllowed = false;
+        if (Context.DistanceToTarget <= InteractionRange && Shelf->GetPlacementOutline(Context, Center, Extent, Rotation, bAllowed))
+        {
+            SetLocalOutline(Center, Extent, Rotation, bAllowed);
+            return;
+        }
+    }
+    HideLocalOutline();
+}
+
+void UInteractionComponent::UpdateShelfFocus()
+{
+    const APawn* Pawn = Cast<APawn>(GetOwner());
+    if (!Pawn || !Pawn->IsLocallyControlled()) return;
+    ABookBase* Next = bHasCurrentOption && CurrentOption.bAvailable
+        && CurrentOption.InteractionType == ELibraryInteractionType::PickUp
+        ? Cast<ABookBase>(LookedAtTarget.Get()) : nullptr;
+    if (FocusedBook.Get() == Next) return;
+    if (FocusedBook.IsValid()) FocusedBook->SetShelfFocused(false);
+    FocusedBook = Next;
+    if (Next) Next->SetShelfFocused(true);
 }
 
 void UInteractionComponent::SetLookedAtTarget(
@@ -59,8 +168,12 @@ void UInteractionComponent::SetLookedAtTarget(
     const bool bIsCurrentlyWithinRange =
         BuildContext(LookedAtTarget).DistanceToTarget <= InteractionRange;
 
-    if (bIsCurrentlyWithinRange != bWasWithinInteractionRange)
+    const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const bool bRefreshShelf = bIsCurrentlyWithinRange && Cast<ABookshelfBase>(LookedAtTarget.Get())
+        && Now - LastShelfRefreshTime >= 0.15f;
+    if (bIsCurrentlyWithinRange != bWasWithinInteractionRange || bRefreshShelf)
     {
+        if (bRefreshShelf) LastShelfRefreshTime = Now;
         RefreshInteraction();
     }
 
@@ -141,6 +254,7 @@ void UInteractionComponent::RefreshInteraction()
     if (!IsValid(LookedAtTarget))
     {
         bWasWithinInteractionRange = false;
+        UpdateShelfFocus();
         OnInteractionChanged.Broadcast(
             false,
             nullptr,
@@ -184,6 +298,16 @@ void UInteractionComponent::RefreshInteraction()
                     Context,
                     Candidate
                 );
+
+            // Apply the held item's policy before exposing the target or its prompt.
+            if (bHasCandidate && Context.HeldItem &&
+                !Context.HeldItem->IsInteractionAllowedWhileHeld(Candidate.InteractionType))
+            {
+                UpdateShelfFocus();
+                OnInteractionChanged.Broadcast(false, nullptr, FInteractionOption());
+                UpdateReceiverHoldPreview();
+                return;
+            }
 
             if (!bHasCandidate)
             {
@@ -245,6 +369,7 @@ void UInteractionComponent::RefreshInteraction()
         }
     }
 
+    UpdateShelfFocus();
     OnInteractionChanged.Broadcast(
         true,
         LookedAtTarget,
@@ -325,6 +450,7 @@ void UInteractionComponent::ServerSetReceiverHoldPreview_Implementation(
 			ServerOption);
 	if (!bHasOption
 		|| !ServerOption.bAvailable
+		|| !Context.HeldItem || !Context.HeldItem->IsInteractionAllowedWhileHeld(ServerOption.InteractionType)
 		|| !ServerOption.bUsesHeldItem
 		|| !IsValid(Context.HeldItem)
 		|| !IsValid(Provider->FindReceiverHoldSocketComponent()))
@@ -461,6 +587,12 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
     }
 
     const FInteractionContext Context = BuildContext(Provider);
+
+    if (Context.HeldItem && !Context.HeldItem->IsInteractionAllowedWhileHeld(RequestedAction))
+    {
+        UE_LOG(LogLibraryInteraction, Warning, TEXT("Server rejected action restricted by held item."));
+        return;
+    }
 
     if (Context.DistanceToTarget > InteractionRange)
     {

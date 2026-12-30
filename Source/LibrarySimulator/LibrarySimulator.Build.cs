@@ -29,7 +29,7 @@ public class LibrarySimulator : ModuleRules
 		});
 		if (Target.bBuildEditor)
 		{
-			PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "SkeletalMeshDescription", "AnimationCore" });
+            PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "SkeletalMeshDescription", "AnimationCore", "UnrealEd", "AnimGraph", "AnimGraphRuntime", "BlueprintGraph", "Engine" });
 		}
 
 		bool bWithLibraryImGuiDebug =

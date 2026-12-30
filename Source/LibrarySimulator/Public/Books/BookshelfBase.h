@@ -81,6 +81,9 @@ public:
 		const FGameplayTagContainer& Genres, FText& Reason) const;
 
 	void ReleaseBook(ABookBase* Book);
+	bool ReservePlacement(const FInteractionContext& Context, const FGuid& Operation);
+	bool CommitPlacement(const FInteractionContext& Context, const FGuid& Operation);
+	void ReleasePlacement(const FGuid& Operation);
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bookshelf")
@@ -154,6 +157,17 @@ protected:
 	TArray<FBookShelfPlacement> Placements;
 
 private:
+	struct FPlacementReservation
+	{
+		FGuid Operation;
+		TWeakObjectPtr<ABookBase> Book;
+		int32 Row = INDEX_NONE;
+		int32 Start = INDEX_NONE;
+		int32 Width = 0;
+	};
+	TArray<FPlacementReservation> Reservations;
+	bool CanPlaceBookForOperation(int32 Row, int32 Start, int32 Width,
+		const FGameplayTagContainer& Genres, FText& Reason, const FGuid& Operation) const;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> GeneratedComponents;
 

@@ -31,6 +31,14 @@ ABookBase::ABookBase()
 	SpineTitle->SetVisibility(false);
 }
 
+FTransform ABookBase::GetRightGripWorldTransform() const
+{
+	if (!ObjectMesh) return GetActorTransform();
+	if (!RightGripSocket.IsNone() && ObjectMesh->DoesSocketExist(RightGripSocket))
+		return ObjectMesh->GetSocketTransform(RightGripSocket, RTS_World);
+	return RightGripLocal * ObjectMesh->GetComponentTransform();
+}
+
 void ABookBase::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
@@ -81,6 +89,24 @@ bool ABookBase::PlaceFromHands(ABookshelfBase* Shelf, const FTransform& Transfor
 	PlaceOnShelf(Shelf, Transform);
 	Carry->ClearHeldItem(this);
 	return true;
+}
+
+bool ABookBase::TryReservePickup(const FGuid& Operation)
+{
+	if (!HasAuthority() || !Operation.IsValid() || PickupReservation.IsValid()
+		|| BookState == EBookState::Held) return false;
+	PickupReservation = Operation;
+	return true;
+}
+
+void ABookBase::ReleasePickupReservation(const FGuid& Operation)
+{
+	if (HasAuthority() && PickupReservation == Operation) PickupReservation.Invalidate();
+}
+
+bool ABookBase::OwnsPickupReservation(const FGuid& Operation) const
+{
+	return Operation.IsValid() && PickupReservation == Operation;
 }
 
 FTransform ABookBase::GetBookMeshRelativeTransform() const

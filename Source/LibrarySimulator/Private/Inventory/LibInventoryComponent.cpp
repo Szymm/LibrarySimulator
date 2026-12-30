@@ -11,6 +11,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Interaction/CarryComponent.h"
+#include "Interaction/InteractionComponent.h"
 #include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
 
@@ -947,7 +948,10 @@ void ULibInventoryComponent::ExecuteRequest(int32 RequestId, ELibInventoryReques
     if (!GetOwner() || !GetOwner()->HasAuthority()) return;
     FText Reason;
     bool bSuccess = false;
-    if (Request == ELibInventoryRequest::StoreHeld)
+    const UInteractionComponent* Interaction = GetOwner()->FindComponentByClass<UInteractionComponent>();
+    if (Interaction && Interaction->GetBookInteractionPhase() != EBookInteractionPhase::Idle)
+        Reason = NSLOCTEXT("Inventory", "BookActionBusy", "Finish the book interaction first.");
+    else if (Request == ELibInventoryRequest::StoreHeld)
     {
         const APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
         const UCarryComponent* Carry = Character ? Character->GetCarryComponent() : nullptr;

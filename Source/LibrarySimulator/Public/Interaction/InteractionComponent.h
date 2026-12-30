@@ -11,10 +11,19 @@ class AActor;
 class AInteractableBase;
 class APickableItemBase;
 class ABookBase;
+class ABookshelfBase;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+
+UENUM(BlueprintType)
+enum class EBookInteractionPhase : uint8
+{
+    Idle,
+    Grabbing,
+    Placing
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(
     FOnInteractionChanged,
@@ -32,6 +41,10 @@ public:
     UInteractionComponent();
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    UFUNCTION(BlueprintPure, Category="Interaction|Books")
+    EBookInteractionPhase GetBookInteractionPhase() const { return BookPhase; }
+    ABookBase* GetBookActionTarget() const { return BookActionTarget; }
 
     UFUNCTION(BlueprintCallable, Category = "Interaction")
     void SetLookedAtTarget(AInteractableBase* NewTarget);
@@ -89,6 +102,28 @@ protected:
     void ClientRefreshInteraction();
     
 private:
+    /** Server gameplay timing. Match these to the interaction animation when integrating it. */
+    UPROPERTY(EditDefaultsOnly, Category="Interaction|Books", meta=(ClampMin="0.05"))
+    float BookActionDuration = 1.f;
+    UPROPERTY(EditDefaultsOnly, Category="Interaction|Books", meta=(ClampMin="0.05", ClampMax="0.95"))
+    float BookCommitFraction = 0.6f;
+    UPROPERTY(ReplicatedUsing=OnRep_BookPhase, BlueprintReadOnly, Category="Interaction|Books", meta=(AllowPrivateAccess="true"))
+    EBookInteractionPhase BookPhase = EBookInteractionPhase::Idle;
+    UPROPERTY(Replicated)
+    TObjectPtr<ABookBase> BookActionTarget = nullptr;
+    UFUNCTION()
+    void OnRep_BookPhase();
+    FGuid BookOperation;
+    TWeakObjectPtr<ABookBase> PendingBook;
+    TWeakObjectPtr<ABookshelfBase> PendingShelf;
+    FTimerHandle BookCommitTimer;
+    FTimerHandle BookFinishTimer;
+    bool BeginBookAction(AInteractableBase* Provider, const FInteractionContext& Context,
+        ELibraryInteractionType Action);
+    void CommitBookAction();
+    void FinishBookAction();
+    void CancelBookAction();
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     void UpdateReceiverHoldPreview();
     void UpdateShelfFocus();
     void UpdateLocalOutline();

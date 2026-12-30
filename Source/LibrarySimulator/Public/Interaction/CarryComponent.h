@@ -15,6 +15,7 @@ class LIBRARYSIMULATOR_API UCarryComponent : public UActorComponent
 
 public:
 	UCarryComponent();
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	AActor* GetHeldItem() const;
 

@@ -3,8 +3,11 @@
 #include "Interaction/InteractionComponent.h"
 
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "UI/LibPlayerMessages.h"
 #include "Books/BookBase.h"
 #include "Books/BookshelfBase.h"
+#include "Character/PlayerCharacter.h"
 #include "Interaction/CarryComponent.h"
 #include "Interaction/InteractableBase.h"
 #include "Interaction/InteractionProvider.h"
@@ -13,7 +16,19 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+    void ShowInteractionError(const UActorComponent* Component, const FText& Reason)
+    {
+        const APawn* Pawn = Component ? Cast<APawn>(Component->GetOwner()) : nullptr;
+        if (APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr)
+            ULibPlayerMessages::ShowPlayerMessage(PC, Reason, ELibPlayerMessageType::Error);
+    }
+}
 
 UInteractionComponent::UInteractionComponent()
 {
@@ -36,9 +51,116 @@ void UInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 void UInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (GetOwner() && GetOwner()->HasAuthority()) CancelBookAction();
     for (UStaticMeshComponent* Edge : OutlineEdges) if (IsValid(Edge)) Edge->DestroyComponent();
     OutlineEdges.Reset();
     Super::EndPlay(EndPlayReason);
+}
+
+void UInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(UInteractionComponent, BookPhase);
+    DOREPLIFETIME(UInteractionComponent, BookActionTarget);
+}
+
+void UInteractionComponent::OnRep_BookPhase()
+{
+    if (BookPhase == EBookInteractionPhase::Idle) return;
+    if (APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner()))
+        Character->PlayBookReachAnimation();
+}
+
+bool UInteractionComponent::BeginBookAction(AInteractableBase* Provider,
+    const FInteractionContext& Context, ELibraryInteractionType Action)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || BookPhase != EBookInteractionPhase::Idle)
+        return false;
+    const FGuid Operation = FGuid::NewGuid();
+    ABookBase* Book = Cast<ABookBase>(Provider);
+    ABookshelfBase* Shelf = Cast<ABookshelfBase>(Provider);
+    if (Action == ELibraryInteractionType::PickUp && Book)
+    {
+        if (Context.HeldItem || !Book->TryReservePickup(Operation)) return false;
+        BookPhase = EBookInteractionPhase::Grabbing;
+    }
+    else if (Action == ELibraryInteractionType::Place && Shelf)
+    {
+        Book = Cast<ABookBase>(Context.HeldItem);
+        if (!Book || !Shelf->ReservePlacement(Context, Operation)) return false;
+        BookPhase = EBookInteractionPhase::Placing;
+    }
+    else return false;
+
+    BookOperation = Operation;
+    PendingBook = Book;
+    BookActionTarget = Book;
+    PendingShelf = Shelf;
+    OnRep_BookPhase();
+    const float Duration = FMath::Max(0.05f, BookActionDuration);
+    GetWorld()->GetTimerManager().SetTimer(BookCommitTimer, this,
+        &UInteractionComponent::CommitBookAction,
+        Duration * FMath::Clamp(BookCommitFraction, 0.05f, 0.95f), false);
+    GetWorld()->GetTimerManager().SetTimer(BookFinishTimer, this,
+        &UInteractionComponent::FinishBookAction, Duration, false);
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+void UInteractionComponent::CommitBookAction()
+{
+    ABookBase* Book = PendingBook.Get();
+    ABookshelfBase* Shelf = PendingShelf.Get();
+    bool bCommitted = false;
+    if (Book && BookPhase == EBookInteractionPhase::Grabbing &&
+        Book->OwnsPickupReservation(BookOperation))
+    {
+        const FInteractionContext Context = BuildContext(Book);
+        if (!Context.HeldItem && Context.DistanceToTarget <= InteractionRange)
+        {
+            FInteractionOption Option;
+            if (IInteractionProvider::Execute_QueryInteraction(Book, Context, Option) &&
+                Option.bAvailable && Option.InteractionType == ELibraryInteractionType::PickUp)
+                bCommitted = IInteractionProvider::Execute_HandleInteraction(Book, Context, Option);
+        }
+        Book->ReleasePickupReservation(BookOperation);
+    }
+    else if (Book && Shelf && BookPhase == EBookInteractionPhase::Placing)
+    {
+        const FInteractionContext Context = BuildContext(Shelf);
+        if (Context.DistanceToTarget <= InteractionRange)
+            bCommitted = Shelf->CommitPlacement(Context, BookOperation);
+        Shelf->ReleasePlacement(BookOperation);
+    }
+    if (!bCommitted)
+    {
+        UE_LOG(LogLibraryInteraction, Warning, TEXT("%s book action canceled before commit."),
+            *GetNameSafe(GetOwner()));
+        ShowInteractionError(this, NSLOCTEXT("BookInteraction", "Canceled", "Book interaction canceled."));
+        CancelBookAction();
+    }
+}
+
+void UInteractionComponent::FinishBookAction()
+{
+    CancelBookAction();
+}
+
+void UInteractionComponent::CancelBookAction()
+{
+    if (UWorld* World = GetWorld())
+    {
+        World->GetTimerManager().ClearTimer(BookCommitTimer);
+        World->GetTimerManager().ClearTimer(BookFinishTimer);
+    }
+    if (ABookBase* Book = PendingBook.Get()) Book->ReleasePickupReservation(BookOperation);
+    if (ABookshelfBase* Shelf = PendingShelf.Get()) Shelf->ReleasePlacement(BookOperation);
+    PendingBook.Reset();
+    BookActionTarget = nullptr;
+    PendingShelf.Reset();
+    BookOperation.Invalidate();
+    BookPhase = EBookInteractionPhase::Idle;
+    if (GetOwner()) GetOwner()->ForceNetUpdate();
 }
 
 void UInteractionComponent::HideLocalOutline()
@@ -562,6 +684,13 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
     ELibraryInteractionType RequestedAction,
     AActor* RequestedSubject)
 {
+    if (BookPhase != EBookInteractionPhase::Idle)
+    {
+        UE_LOG(LogLibraryInteraction, Warning, TEXT("%s interaction blocked during a book action."),
+            *GetNameSafe(GetOwner()));
+        ShowInteractionError(this, NSLOCTEXT("BookInteraction", "Busy", "Finish the book interaction first."));
+        return;
+    }
     if (!IsValid(Provider))
     {
         UE_LOG(LogLibraryInteraction, Warning,
@@ -626,6 +755,8 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
             *UEnum::GetValueAsString(RequestedAction),
             *GetNameSafe(Provider),
             *ServerOption.FeedbackMessage.ToString());
+        if (!ServerOption.FeedbackMessage.IsEmpty())
+            ShowInteractionError(this, ServerOption.FeedbackMessage);
         return;
     }
     
@@ -647,6 +778,17 @@ void UInteractionComponent::ServerRequestObjectInteraction_Implementation(
             *GetNameSafe(Provider),
             *GetNameSafe(RequestedSubject),
             *GetNameSafe(ServerOption.Subject));
+        return;
+    }
+
+    if ((RequestedAction == ELibraryInteractionType::PickUp && Cast<ABookBase>(Provider)) ||
+        (RequestedAction == ELibraryInteractionType::Place && Cast<ABookshelfBase>(Provider) &&
+            Cast<ABookBase>(Context.HeldItem)))
+    {
+        if (!BeginBookAction(Provider, Context, RequestedAction))
+            ShowInteractionError(this, NSLOCTEXT("BookInteraction", "Reserved",
+                "The book or shelf space is no longer available."));
+        ClientRefreshInteraction();
         return;
     }
 

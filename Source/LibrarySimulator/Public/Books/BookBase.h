@@ -31,6 +31,10 @@ class LIBRARYSIMULATOR_API ABookBase : public APickableItemBase
 	GENERATED_BODY()
 public:
 	ABookBase();
+	/** Server-only reservation for a single pickup operation. */
+	bool TryReservePickup(const FGuid& Operation);
+	void ReleasePickupReservation(const FGuid& Operation);
+	bool OwnsPickupReservation(const FGuid& Operation) const;
 	virtual void BeginPlay() override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual bool BeginCarry(USceneComponent* HoldPoint) override;
@@ -58,8 +62,17 @@ public:
 	void PlaceOnShelf(ABookshelfBase* Shelf, const FTransform& Transform);
 	bool PlaceFromHands(ABookshelfBase* Shelf, const FTransform& Transform);
 	FGameplayTagContainer GetBookGenres() const;
+	/** World transform of the right-hand grip. Configure on the book Blueprint. */
+	FTransform GetRightGripWorldTransform() const;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category="Book|Grip")
+	FName RightGripSocket = NAME_None;
+
+	/** Used in mesh local space when no matching socket exists. */
+	UPROPERTY(EditDefaultsOnly, Category="Book|Grip")
+	FTransform RightGripLocal = FTransform::Identity;
+
 	UPROPERTY(EditDefaultsOnly, Category="Book|Dimensions")
 	EBookWidthAxis WidthAxis = EBookWidthAxis::Y;
 
@@ -90,6 +103,7 @@ protected:
 	void UpdateSpineTitle();
 
 private:
+	FGuid PickupReservation;
 	TWeakObjectPtr<ABookshelfBase> CurrentShelf;
 	FVector OriginalMeshScale = FVector::OneVector;
 	bool bAppearanceReady = false;

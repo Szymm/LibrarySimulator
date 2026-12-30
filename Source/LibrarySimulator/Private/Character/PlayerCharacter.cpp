@@ -3,6 +3,8 @@
 #include "Character/PlayerCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -19,9 +21,13 @@
 #include "Inventory/LibInventoryComponent.h"
 #include "Inventory/UI/LibInventoryScreenWidget.h"
 #include "Logging/LibraryLogCategories.h"
+#include "UObject/ConstructorHelpers.h"
 
 APlayerCharacter::APlayerCharacter()
 {
+    static ConstructorHelpers::FObjectFinder<UAnimMontage> ReachMontage(
+        TEXT("/Game/Characters/Mannequins/Anims/Interactions/AM_Reach_Book.AM_Reach_Book"));
+    BookReachMontage = ReachMontage.Object;
     PrimaryActorTick.bCanEverTick = true;
 
     InteractionComponent =
@@ -62,6 +68,13 @@ APlayerCharacter::APlayerCharacter()
     bUseControllerRotationPitch = false;
     bUseControllerRotationYaw = true;
     bUseControllerRotationRoll = false;
+}
+
+void APlayerCharacter::PlayBookReachAnimation()
+{
+    UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+    if (BookReachMontage && AnimInstance)
+        AnimInstance->Montage_Play(BookReachMontage);
 }
 
 void APlayerCharacter::BeginPlay()

@@ -5,6 +5,7 @@
 
 #include "GameFramework/Pawn.h"
 #include "Interaction/InteractionComponent.h"
+#include "Interaction/PickableItemBase.h"
 #include "Logging/LibraryLogCategories.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
@@ -13,6 +14,17 @@
 UCarryComponent::UCarryComponent()
 {
 	SetIsReplicatedByDefault(true);
+}
+
+void UCarryComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// A disconnected pawn must not leave a pickup following a destroyed hold point.
+	if (GetOwner() && GetOwner()->HasAuthority() && EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		if (APickableItemBase* Pickup = Cast<APickableItemBase>(HeldItem))
+			Pickup->DropFromHands();
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 AActor* UCarryComponent::GetHeldItem() const

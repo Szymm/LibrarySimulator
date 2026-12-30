@@ -15,6 +15,7 @@ class ULibInventoryScreenWidget;
 class UCarryComponent;
 class UCameraComponent;
 class USkeletalMeshComponent;
+class UAnimMontage;
 class UInputMappingContext;
 class UPlayerInputDataAsset;
 class UInteractionComponent;
@@ -54,6 +55,7 @@ public:
 	UInteractionComponent* GetInteractionComponent() const;
 	ULibInventoryComponent* GetInventoryComponent() const;
 	void CloseInventoryUIAfterHold();
+	void PlayBookReachAnimation();
 
 	FOnPlayerInputAction OnPlayerInputAction;
 	
@@ -62,6 +64,9 @@ public:
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|First Person")
 	TObjectPtr<USkeletalMeshComponent> FirstPersonMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Animation|Book")
+	TObjectPtr<UAnimMontage> BookReachMontage;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI|Inventory")
 	TSubclassOf<ULibInventoryScreenWidget> InventoryScreenWidgetClass;

@@ -315,6 +315,12 @@ void ABookshelfBase::SpawnStartingBooks(const TArray<FBookShelfPlanEntry>& Plan)
 bool ABookshelfBase::CanPlaceBook(int32 Row, int32 Start, int32 Width,
 	const FGameplayTagContainer& Genres, FText& Reason) const
 {
+	return CanPlaceBookForOperation(Row, Start, Width, Genres, Reason, FGuid());
+}
+
+bool ABookshelfBase::CanPlaceBookForOperation(int32 Row, int32 Start, int32 Width,
+	const FGameplayTagContainer& Genres, FText& Reason, const FGuid& Operation) const
+{
 	Reason = FText::GetEmpty();
 	if (!Rows.IsValidIndex(Row) || Width < 1 || Start < 0 ||
 		int64(Start) + Width > Rows[Row].CapacityUnits)
@@ -329,8 +335,65 @@ bool ABookshelfBase::CanPlaceBook(int32 Row, int32 Start, int32 Width,
 				Reason = LOCTEXT("Occupied", "This space is occupied.");
 				break;
 			}
+		if (Reason.IsEmpty())
+		{
+			for (const FPlacementReservation& R : Reservations)
+			{
+				if (R.Operation != Operation && R.Row == Row &&
+					Start < R.Start + R.Width && R.Start < Start + Width)
+				{
+					Reason = LOCTEXT("Reserved", "This space is reserved.");
+					break;
+				}
+			}
+		}
 	}
 	return Reason.IsEmpty();
+}
+
+bool ABookshelfBase::ReservePlacement(const FInteractionContext& Context, const FGuid& Operation)
+{
+	ABookBase* Book = Cast<ABookBase>(Context.HeldItem);
+	int32 Row = INDEX_NONE, Start = INDEX_NONE;
+	FText Reason;
+	if (!HasAuthority() || !Operation.IsValid() || !Book ||
+		Reservations.ContainsByPredicate([&](const FPlacementReservation& R) { return R.Operation == Operation; }) ||
+		!FindPlacement(Context, Row, Start, Reason)) return false;
+	FPlacementReservation& R = Reservations.AddDefaulted_GetRef();
+	R.Operation = Operation;
+	R.Book = Book;
+	R.Row = Row;
+	R.Start = Start;
+	R.Width = Book->GetBookWidthUnits();
+	return true;
+}
+
+bool ABookshelfBase::CommitPlacement(const FInteractionContext& Context, const FGuid& Operation)
+{
+	if (!HasAuthority() || !Operation.IsValid() || !bIsInteractable) return false;
+	const FPlacementReservation* Found = Reservations.FindByPredicate(
+		[&](const FPlacementReservation& R) { return R.Operation == Operation; });
+	if (!Found) return false;
+	const FPlacementReservation R = *Found;
+	ABookBase* Book = R.Book.Get();
+	FText Reason;
+	if (!Book || Context.HeldItem != Book || Book->GetBookWidthUnits() != R.Width ||
+		!CanPlaceBookForOperation(R.Row, R.Start, R.Width, Book->GetBookGenres(), Reason, Operation) ||
+		!Book->PlaceFromHands(this, BookTransform(R.Row, R.Start, R.Width))) return false;
+	FBookShelfPlacement& Placement = Placements.AddDefaulted_GetRef();
+	Placement.Row = R.Row;
+	Placement.StartUnit = R.Start;
+	Placement.WidthUnits = R.Width;
+	Placement.Book = Book;
+	ReleasePlacement(Operation);
+	ForceNetUpdate();
+	return true;
+}
+
+void ABookshelfBase::ReleasePlacement(const FGuid& Operation)
+{
+	if (HasAuthority() && Operation.IsValid())
+		Reservations.RemoveAll([&](const FPlacementReservation& R) { return R.Operation == Operation; });
 }
 
 bool ABookshelfBase::FindPlacement(const FInteractionContext& Context, int32& Row, int32& Start, FText& Reason) const
